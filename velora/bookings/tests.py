@@ -101,6 +101,86 @@ class TenantIsolationTests(VeloraTestCase):
         self.assertEqual(response.status_code, 400)
         self.assertIn('business', response.json())
 
+    def test_every_business_scoped_api_rejects_another_owners_business(self):
+        """Swapping in another owner's business id (e.g. by editing the dashboard URL)
+        must never return or change their data, on any endpoint."""
+        from .models import Location, Resource
+        location = Location.objects.create(business=self.business, name='Main')
+        resource = Resource.objects.create(business=self.business, name='Chair 1')
+        booking = self.book(at(self.monday, 10))
+        hours = WorkingHours.objects.filter(business=self.business).first()
+        time_off = TimeOff.objects.create(business=self.business, start=at(self.monday, 8), end=at(self.monday, 9))
+        waitlist = WaitlistEntry.objects.create(business=self.business, customer=self.customer, service=self.service,
+                                                desired_date=self.monday)
+        notification = Notification.objects.create(business=self.business, booking=booking, event='booking_confirmed', channel='email',
+                                                   recipient_type='customer', to_address='jane@example.com')
+        self.login(self.other)
+
+        # Reads that name the victim's business.
+        reads = ['/bn/services/', '/bn/staff/', '/bk/bookings/', '/bk/customers/', '/bk/policy/',
+                 '/bk/working-hours/', '/bk/time-off/', '/bk/locations/', '/bk/resources/', '/bk/waitlist/',
+                 '/bk/notifications/', '/bk/analytics/', '/bk/analytics/export/', '/bk/overview/',
+                 '/bk/overview/performance/', '/bk/payments/', '/bots/settings/']
+        for url in reads:
+            self.assertEqual(self.client.get(url, {'business': self.business.id}).status_code, 404, url)
+        self.assertEqual(self.client.get('/bk/availability/', {
+            'business': self.business.id, 'service': self.service.id, 'date': self.monday.isoformat(),
+        }).status_code, 404)
+        self.assertEqual(self.client.patch(f'/bk/policy/?business={self.business.id}', {'deposit_percent': 0},
+                                           format='json').status_code, 404)
+        self.assertEqual(self.client.patch('/bots/settings/', {'business': self.business.id, 'telegram_enabled': False},
+                                           format='json').status_code, 404)
+
+        # The business itself.
+        url = f'/bn/business/{self.business.id}/'
+        self.assertEqual(self.client.get(url).status_code, 404)
+        self.assertEqual(self.client.patch(url, {'business_name': 'Hacked'}, format='json').status_code, 404)
+        self.assertEqual(self.client.delete(url).status_code, 404)
+        self.assertNotIn(self.business.id, [b['id'] for b in self.client.get('/bn/business/').json()])
+
+        # Records of the victim's business, opened, changed or deleted by id.
+        records = {
+            '/bn/services/': self.service, '/bn/staff/': self.staff, '/bk/customers/': self.customer,
+            '/bk/working-hours/': hours, '/bk/time-off/': time_off, '/bk/locations/': location,
+            '/bk/resources/': resource, '/bk/waitlist/': waitlist, '/bk/bookings/': booking,
+        }
+        for base, obj in records.items():
+            detail = f'{base}{obj.pk}/'
+            # 405: that route has no such action at all (e.g. waitlist has no detail view).
+            self.assertIn(self.client.get(detail).status_code, (404, 405), detail)
+            self.assertIn(self.client.patch(detail, {}, format='json').status_code, (404, 405), detail)
+            self.assertIn(self.client.delete(detail).status_code, (404, 405), detail)
+        self.assertEqual(self.client.get(f'/bk/notifications/{notification.pk}/').status_code, 404)
+        self.assertEqual(self.client.post(f'/bk/notifications/{notification.pk}/retry/').status_code, 404)
+        actions = {'confirm': {}, 'cancel': {}, 'complete': {}, 'no-show': {}, 'check-in': {},
+                   'payments': {'amount': '100', 'kind': 'deposit'},
+                   'reschedule': {'start': at(self.monday, 12).isoformat()}}
+        for action, payload in actions.items():
+            response = self.client.post(f'/bk/bookings/{booking.pk}/{action}/', payload, format='json')
+            self.assertEqual(response.status_code, 404, (action, response.content))
+        self.assertEqual(self.client.get(f'/bk/customers/{self.customer.pk}/bookings/').status_code, 404)
+
+        # Writes into the attacker's own business that point at the victim's records.
+        own = self.other_business
+        bad_writes = [
+            ('/bk/bookings/', {'business': own.id, 'service': self.service.id, 'customer_name': 'X',
+                               'start': at(self.monday, 11).isoformat()}),
+            ('/bn/staff/', {'business': own.id, 'staff_name': 'X', 'staff_email': 'x@example.com',
+                            'id_number': '999', 'skills': [self.service.id]}),
+            ('/bk/working-hours/', {'business': own.id, 'staff': self.staff.id, 'weekday': 0,
+                                    'start_time': '09:00', 'end_time': '17:00'}),
+            ('/bk/time-off/', {'business': own.id, 'staff': self.staff.id, 'start': at(self.monday, 8).isoformat(),
+                               'end': at(self.monday, 9).isoformat()}),
+            ('/bn/services/', {'business': own.id, 'service_name': 'X', 'price': '1', 'duration_minutes': 30,
+                               'resource': resource.id}),
+            ('/bk/resources/', {'business': own.id, 'name': 'X', 'location': location.id}),
+        ]
+        for url, payload in bad_writes:
+            response = self.client.post(url, payload, format='json')
+            self.assertEqual(response.status_code, 400, (url, response.content))
+        self.business.refresh_from_db()
+        self.assertEqual(self.business.business_name, 'Glow Salon')
+
     def test_list_requires_business_param(self):
         self.login()
         self.assertEqual(self.client.get('/bk/bookings/').status_code, 400)
