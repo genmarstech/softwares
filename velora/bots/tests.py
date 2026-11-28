@@ -155,6 +155,7 @@ class TelegramFlowTests(BotTestCase):
         self.assertIsNotNone(customer.joined_at)
         self.assertEqual(customer.first_channel, 'telegram')
         self.assertIn('Glow Salon: what would you like', replies[-1].text)
+        self.assertIn('Booking page: http://localhost:5173/book/glow-salon', replies[-1].text)
         self.assertEqual([o.id for o in replies[-1].options], ['new', 'switch'])
 
     def test_someone_elses_contact_is_refused(self):
