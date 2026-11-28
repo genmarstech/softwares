@@ -104,11 +104,23 @@ def handle(incoming):
 
     token = quiet_chat.set((incoming.channel, str(incoming.external_id)))
     try:
-        return Conversation(identity, incoming).run()
+        return combine(Conversation(identity, incoming).run())
     except svc.BookingError as exc:
         return [Reply(exc.message, options=[Option('menu', 'Main menu')])]
     finally:
         quiet_chat.reset(token)
+
+
+def combine(replies):
+    """Fold everything the bot wants to say into one message, so each message gets one answer."""
+    if len(replies) <= 1:
+        return replies
+    last = replies[-1]
+    texts = [r.text for r in replies if r.text]
+    merged = Reply('\n\n'.join(texts), options=last.options, link=last.link or next((r.link for r in replies if r.link), None),
+                   request_contact=any(r.request_contact for r in replies),
+                   remove_keyboard=any(r.remove_keyboard for r in replies) and not last.options)
+    return [merged]
 
 
 class Conversation:
@@ -236,7 +248,7 @@ class Conversation:
         if phone:
             account = svc.link_account(self.identity, phone, self.incoming.name or self.identity.display_name)
             if self.incoming.contact_phone:
-                self.say(f'Thanks, {account.full_name.split(" ")[0]}! Your number is linked.', remove_keyboard=True)
+                self.say(f'Thanks, {account.full_name.split(" ")[0]}!', remove_keyboard=True)
                 self.action = self.action or 'menu'
             return True
         where = f' to book with {self.business.business_name}' if self.business else ''
@@ -253,11 +265,10 @@ class Conversation:
         if intro:
             text = intro
         elif businesses:
-            text = (f'Hi {first_name(self.identity)}! Where would you like to book? Pick one of your places, '
-                    'or find another Velora business.')
+            text = f'Hi {first_name(self.identity)}! Where would you like to book?'
         else:
-            text = (f'Hi {first_name(self.identity)}, welcome to Velora! You can book any Velora salon, barber, '
-                    'spa or beauty professional right here. Type the business name, or pick an option.')
+            text = (f'Hi {first_name(self.identity)}, welcome to Velora! Book any Velora salon, barber or spa here. '
+                    'Type the business name, or pick an option.')
         self.say(text, options)
         return self.replies
 
@@ -272,7 +283,7 @@ class Conversation:
         if name == 'find':
             self.state = {'awaiting': 'search'}
             self.save()
-            self.say('Type the name of the business, or the area it is in (for example "Glow" or "Westlands").',
+            self.say('Type the business name or area.',
                      [Option('cats', 'Browse by type'), Option('switch', 'Back')])
             return self.replies
         if name == 'cats':
@@ -307,12 +318,11 @@ class Conversation:
         if not found:
             self.state = {'awaiting': 'search'}
             self.save()
-            self.say(f'I could not find a Velora business matching "{query[:60]}". Check the spelling and type it '
-                     'again, or browse by type.', [Option('cats', 'Browse by type'), Option('switch', 'Back')])
+            self.say(f'No business found for "{query[:60]}". Try another name, or browse by type.', [Option('cats', 'Browse by type'), Option('switch', 'Back')])
             return self.replies
         options = [Option(f'biz:{b.slug}', b.business_name, _place(b)) for b in found]
         options.append(Option('find', 'Search again'))
-        self.say('Here is what I found. Which one?' if len(found) > 1 else 'Is this the one?', options)
+        self.say('Which one?' if len(found) > 1 else 'Is this the one?', options)
         return self.replies
 
     def discover_reset(self):
@@ -331,8 +341,14 @@ class Conversation:
         }
         handler = handlers.get(name)
         if handler is None:
-            if self.text and self.text.lower() not in GREETINGS and not self.text.lower().startswith('/start'):
-                self.say('Sorry, I did not catch that. Pick an option below.')
+            lowered = self.text.lower()
+            greeting = lowered in GREETINGS or lowered.startswith('/start')
+            if not greeting and self.state.get('mode'):
+                # Mid-booking: keep their place and point at the buttons already on screen.
+                self.say('Please tap one of the options above, or send "menu" to start again.')
+                return
+            if not greeting:
+                self.say('Please pick an option.')
             return self.menu('')
         return handler(arg)
 
@@ -351,7 +367,7 @@ class Conversation:
         if svc.upcoming(self.account, b):
             options.append(Option('mine', 'My bookings', 'See, move or cancel'))
         options.append(Option('switch', 'Other businesses', 'Book somewhere else on Velora'))
-        self.say(f'Hi {first_name(self.identity)}, welcome to {b.business_name}. What would you like to do?',
+        self.say(f'Hi {first_name(self.identity)}! {b.business_name}: what would you like to do?',
                  options)
 
     # -- booking --------------------------------------------------------------
@@ -425,7 +441,7 @@ class Conversation:
             next_day = days[-1].toordinal() + 1
             options.append(Option(f'days:{datetime.fromordinal(next_day):%Y%m%d}', 'Later dates'))
         options.append(Option('menu', 'Main menu'))
-        self.say(f'{service.service_name}{who}: which day suits you?', options)
+        self.say(f'{service.service_name}{who}: which day?', options)
 
     def choose_slot(self, arg):
         service, staff = self._service_and_staff()
@@ -461,7 +477,7 @@ class Conversation:
             text = f'Move your booking to {fmt_when(self.business, start)}?'
             ok = 'Yes, move it'
         else:
-            text = (f'Please confirm:\n{service.service_name}{who}\n{fmt_when(self.business, start)}\n'
+            text = (f'{service.service_name}{who}\n{fmt_when(self.business, start)}\n'
                     f'{money(service.price)} · {service.duration_minutes} min')
             ok = 'Confirm booking'
         self.say(text, [Option('ok', ok), Option(f'day:{start.astimezone(svc.local_tz(self.business)):%Y%m%d}',
@@ -483,12 +499,12 @@ class Conversation:
         self.state = {}
         self.save()
         if booking.status == Booking.Status.CONFIRMED:
-            text = f'You are booked! {booking_line(booking)}. See you then.'
+            text = f'Booked: {booking_line(booking)}. See you then!'
         elif booking.status == Booking.Status.HELD:
             text = (f'We are holding {booking_line(booking)} for you. Please pay the deposit of '
                     f'{money(booking.deposit_amount)} to confirm it. {self.business.business_name} will share how to pay.')
         else:
-            text = (f'Request sent: {booking_line(booking)}. {self.business.business_name} will confirm it shortly, '
+            text = (f'Request sent: {booking_line(booking)}. {self.business.business_name} will confirm it, '
                     'and I will message you here.')
         self.say(text, [Option('mine', 'My bookings'), Option('menu', 'Main menu')])
 

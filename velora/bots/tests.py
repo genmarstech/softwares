@@ -154,7 +154,7 @@ class TelegramFlowTests(BotTestCase):
         customer = Customer.objects.get(business=self.business, account=account)
         self.assertIsNotNone(customer.joined_at)
         self.assertEqual(customer.first_channel, 'telegram')
-        self.assertIn('welcome to Glow Salon', replies[-1].text)
+        self.assertIn('Glow Salon: what would you like', replies[-1].text)
         self.assertEqual([o.id for o in replies[-1].options], ['new', 'switch'])
 
     def test_someone_elses_contact_is_refused(self):
@@ -180,7 +180,7 @@ class TelegramFlowTests(BotTestCase):
         # Times are laid out three to a row.
         self.assertEqual(len(self.api.telegram()[-1]['reply_markup']['inline_keyboard'][0]), 3)
         replies = self.tg(data=f'slot:{self.monday:%Y%m%d}1000')
-        self.assertIn('Please confirm', replies[0].text)
+        self.assertIn('KES 1,000 · 60 min', replies[0].text)
         replies = self.tg(data='ok')
         self.assertIn('Request sent', replies[0].text)
 
@@ -485,7 +485,7 @@ class FindAnyBusinessTests(BotTestCase):
 
     def test_hi_without_a_link_offers_search_and_categories(self):
         self.wa_post([self.wa_text('hi')])
-        self.assertIn('book any Velora salon', self.last()['interactive']['body']['text'])
+        self.assertIn('Book any Velora salon', self.last()['interactive']['body']['text'])
         self.assertEqual(self.options(), ['find', 'cats'])
 
     def test_type_a_name_and_book_there(self):
@@ -495,7 +495,7 @@ class FindAnyBusinessTests(BotTestCase):
         if row:
             self.assertEqual(row['description'], 'Spa · Westlands, Nairobi')
         self.wa_post([self.wa_tap('biz:serenity-spa')])
-        self.assertIn('welcome to Serenity Spa', self.last()['interactive']['body']['text'])
+        self.assertIn('Serenity Spa: what would you like', self.last()['interactive']['body']['text'])
         identity = ChatIdentity.objects.get(channel='whatsapp')
         self.assertEqual(identity.business, self.spa)
         self.assertTrue(Customer.objects.filter(business=self.spa, account=identity.account).exists())
@@ -504,7 +504,7 @@ class FindAnyBusinessTests(BotTestCase):
         self.wa_post([self.wa_text('westlands')])
         self.assertEqual(self.options(), ['biz:serenity-spa', 'find'])
         self.wa_post([self.wa_text('serena nails')])
-        self.assertIn('could not find', self.last()['interactive']['body']['text'])
+        self.assertIn('No business found', self.last()['interactive']['body']['text'])
         # The next message is taken as a new search.
         self.wa_post([self.wa_text('glow')])
         self.assertEqual(self.options(), ['biz:glow-salon', 'find'])
@@ -532,8 +532,41 @@ class FindAnyBusinessTests(BotTestCase):
     def test_turned_off_business_is_not_found(self):
         BotSettings.objects.create(business=self.spa, whatsapp_enabled=False)
         self.wa_post([self.wa_text('serenity')])
-        self.assertIn('could not find', self.last()['interactive']['body']['text'])
+        self.assertIn('No business found', self.last()['interactive']['body']['text'])
 
     def test_public_booking_page_gets_the_whatsapp_link(self):
         data = APIClient().get('/bk/public/serenity-spa/').json()
         self.assertTrue(data['chat_links']['whatsapp'].startswith('https://wa.me/254700111222?text='))
+
+
+class MinimalMessagesTests(BotTestCase):
+    """One short answer per customer message, and nothing for reactions or edits."""
+
+    def test_reactions_and_edits_get_no_reply(self):
+        self.wa_post([self.wa_text('ref: glow-salon')])
+        sent = len(self.api.whatsapp())
+        self.wa_post([{'from': '254722222222', 'id': 'wamid.r1', 'type': 'reaction',
+                       'reaction': {'message_id': 'wamid.x', 'emoji': '👍'}},
+                      {'from': '254722222222', 'id': 'wamid.r2', 'type': 'unsupported'}])
+        self.assertEqual(len(self.api.whatsapp()), sent)
+
+    def test_stray_text_mid_booking_keeps_their_place_in_one_message(self):
+        self.wa_post([self.wa_text('ref: glow-salon')])
+        self.wa_post([self.wa_tap('new', kind='button_reply')])
+        self.wa_post([self.wa_tap(f'svc:{self.service.id}')])
+        sent = len(self.api.whatsapp())
+        self.wa_post([self.wa_text('tomorrow please')])
+        self.assertEqual(len(self.api.whatsapp()), sent + 1)
+        self.assertEqual(self.api.whatsapp()[-1]['type'], 'text')
+        self.assertIn('tap one of the options above', self.api.whatsapp()[-1]['text']['body'])
+        identity = ChatIdentity.objects.get(channel='whatsapp')
+        self.assertEqual(identity.state.get('svc'), self.service.id)
+        # They carry on where they were.
+        self.wa_post([self.wa_tap(f'day:{self.monday:%Y%m%d}')])
+        self.assertIn('Open times', self.api.whatsapp()[-1]['interactive']['body']['text'])
+
+    def test_every_message_gets_exactly_one_reply(self):
+        for message in (self.wa_text('ref: glow-salon'), self.wa_text('what?'), self.wa_text('hi')):
+            sent = len(self.api.whatsapp())
+            self.wa_post([message])
+            self.assertEqual(len(self.api.whatsapp()), sent + 1)

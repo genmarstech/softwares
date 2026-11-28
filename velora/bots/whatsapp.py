@@ -145,6 +145,10 @@ def in_session(phone):
 # Webhook payloads
 # ---------------------------------------------------------------------------
 
+# Events that are not something the customer asked: answering them made the bot chatty.
+IGNORED_TYPES = {'reaction', 'unsupported', 'unknown', 'system', 'ephemeral', 'errors', 'request_welcome'}
+
+
 def parse_message(message, contacts):
     sender = message.get('from', '')
     name = ''
@@ -163,8 +167,10 @@ def parse_message(message, contacts):
         button = message.get('button') or {}
         incoming.action = button.get('payload', '')
         incoming.text = '' if incoming.action else button.get('text', '')
+    elif kind in IGNORED_TYPES:
+        return None  # reactions, edits, deletions, system notices: never answered
     else:
-        incoming.text = ''  # images, voice notes...: answer with the menu
+        incoming.text = ''  # images, voice notes...: treated like an unclear message
     return incoming
 
 
@@ -186,7 +192,7 @@ def process_payload(payload):
                     if not created:
                         continue
                 incoming = parse_message(message, contacts)
-                if not incoming.external_id:
+                if incoming is None or not incoming.external_id:
                     continue
                 replies = engine.handle(incoming)
                 try:
