@@ -23,7 +23,8 @@ class BotSettings(models.Model):
 
     business = models.OneToOneField(Business, on_delete=models.CASCADE, related_name='bot_settings')
     telegram_enabled = models.BooleanField(default=False)
-    whatsapp_enabled = models.BooleanField(default=False)
+    # Every business is on the Velora WhatsApp number unless the owner turns it off.
+    whatsapp_enabled = models.BooleanField(default=True)
 
     # The owner links their own Telegram from the dashboard to get new-booking
     # alerts with Confirm / Decline buttons.

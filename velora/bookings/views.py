@@ -374,6 +374,15 @@ def public_business(business_ref):
     return get_object_or_404(Business, slug=ref)
 
 
+def _chat_links(business):
+    from bots import booking as bot_booking, whatsapp
+
+    links = {}
+    if whatsapp.configured() and bot_booking.channel_enabled(business, 'whatsapp'):
+        links['whatsapp'] = bot_booking.whatsapp_link(business)
+    return {k: v for k, v in links.items() if v}
+
+
 class PublicBusinessView(PublicAPIView):
     def get(self, request, business_id):
         business = public_business(business_id)
@@ -399,6 +408,8 @@ class PublicBusinessView(PublicAPIView):
                 for row in PublicServiceSerializer(services_qs, many=True).data
             ],
             'accepting_bookings': readiness['ready'],
+            # Book in WhatsApp instead: opens the Velora number with this business's reference.
+            'chat_links': _chat_links(business) if readiness['ready'] else {},
             'staff': PublicStaffSerializer(staff_qs, many=True).data,
             'policy': {
                 'timezone': policy.timezone,
