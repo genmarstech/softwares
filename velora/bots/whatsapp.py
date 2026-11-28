@@ -53,11 +53,26 @@ def wa_id(phone):
 # ---------------------------------------------------------------------------
 
 def valid_signature(raw_body, header):
+    # Every refusal is logged with its reason, never the secret. A 403 alone sent
+    # one setup hunting env loading and CSRF when the value simply was not Meta's
+    # App Secret, which is always 32 lowercase hex characters.
     secret = getattr(settings, 'WHATSAPP_APP_SECRET', '')
-    if not secret or not header or not header.startswith('sha256='):
+    if not secret:
+        logger.warning('WhatsApp webhook refused: WHATSAPP_APP_SECRET is not set')
+        return False
+    if not header or not header.startswith('sha256='):
+        logger.warning('WhatsApp webhook refused: no X-Hub-Signature-256 header')
         return False
     expected = hmac.new(secret.encode(), raw_body, hashlib.sha256).hexdigest()
-    return hmac.compare_digest(expected, header[len('sha256='):])
+    if hmac.compare_digest(expected, header[len('sha256='):]):
+        return True
+    if len(secret) != 32 or any(c not in '0123456789abcdef' for c in secret):
+        logger.warning('WhatsApp webhook refused: WHATSAPP_APP_SECRET does not look like '
+                       'a Meta App Secret (32 lowercase hex characters); check App settings > Basic')
+    else:
+        logger.warning('WhatsApp webhook refused: signature mismatch; is WHATSAPP_APP_SECRET '
+                       'from the same Meta app the webhook is on?')
+    return False
 
 
 def verify_challenge(params):
