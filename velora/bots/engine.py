@@ -367,7 +367,9 @@ class Conversation:
         if svc.upcoming(self.account, b):
             options.append(Option('mine', 'My bookings', 'See, move or cancel'))
         options.append(Option('switch', 'Other businesses', 'Book somewhere else on Velora'))
-        self.say(f'Hi {first_name(self.identity)}! {b.business_name}: what would you like to do?',
+        # Their booking page link stays in the chat, for booking on the web later.
+        self.say(f'Hi {first_name(self.identity)}! {b.business_name}: what would you like to do?\n'
+                 f'Booking page: {svc.booking_link(b)}',
                  options)
 
     # -- booking --------------------------------------------------------------
