@@ -6,11 +6,13 @@ and on into ``bookings.services``, so the same rules apply as on the web
 booking page. The Telegram and WhatsApp adapters only translate messages.
 """
 
+import re
 from datetime import timedelta
 from urllib.parse import quote
 
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from bookings import services as booking_services
@@ -110,6 +112,78 @@ def customer_for(account, business, channel):
 
 def joined_businesses(account):
     return list(Business.objects.filter(customers__account=account).order_by('business_name').distinct())
+
+
+# ---------------------------------------------------------------------------
+# Finding a business from inside the chat
+# ---------------------------------------------------------------------------
+
+SEARCH_IGNORE = {'the', 'and', 'in', 'at', 'of', 'a', 'an', 'na', 'ya', 'wa', 'book', 'booking', 'want', 'like',
+                 'would', 'to', 'please', 'hi', 'hello', 'hey', 'i', 'my', 'for', 'with', 'find', 'search'}
+CATEGORY_LABELS = {
+    'SC': 'Salons', 'BSC': 'Barbershops', 'SP': 'Spas', 'BCC': 'Beauty clinics', 'SPC': 'Beauty professionals',
+}
+
+
+def channel_businesses(channel):
+    """Businesses that take bookings on ``channel``. WhatsApp is on unless the owner turned it off."""
+    if channel == 'whatsapp':
+        return Business.objects.filter(Q(bot_settings__isnull=True) | Q(bot_settings__whatsapp_enabled=True))
+    return Business.objects.filter(bot_settings__telegram_enabled=True)
+
+
+def bookable(business):
+    """Has services, team and confirmed hours, the same rule as the booking link."""
+    return booking_services.booking_readiness(business)['ready']
+
+
+def _ready(queryset, limit):
+    found = []
+    for business in queryset:
+        if bookable(business):
+            found.append(business)
+            if len(found) >= limit:
+                break
+    return found
+
+
+def search_businesses(query, channel, limit=8):
+    """Bookable businesses whose name, booking reference or address matches every word of ``query``."""
+    words = [w for w in re.findall(r'[a-z0-9]+', (query or '').lower()) if len(w) > 1 and w not in SEARCH_IGNORE][:4]
+    if not words:
+        return []
+    def matches(word):
+        return (Q(business_name__icontains=word) | Q(slug__icontains=word)
+                | Q(locations__address__icontains=word, locations__is_active=True))
+
+    qs = channel_businesses(channel)
+    every = qs
+    for word in words:
+        every = every.filter(matches(word))
+    candidates = list(every.distinct().order_by('business_name')[:40])
+    if not candidates and len(words) > 1:
+        # Nothing has every word (a typo or an extra word): rank by how many words match.
+        any_word = Q()
+        for word in words:
+            any_word |= matches(word)
+        candidates = list(qs.filter(any_word).distinct().order_by('business_name')[:40])
+
+    def score(b):
+        text = f'{b.business_name} {b.slug}'.lower()
+        return sum(w in text for w in words)
+
+    phrase = ' '.join(words)
+    # Most words matched first, then names that start with what they typed.
+    candidates.sort(key=lambda b: (-score(b), not b.business_name.lower().startswith(phrase), b.business_name.lower()))
+    return _ready(candidates, limit)
+
+
+def businesses_in_category(category, channel, page=0, per_page=8):
+    """One page of bookable businesses of a category, and whether there are more."""
+    qs = channel_businesses(channel).filter(business_category=category).order_by('business_name')
+    ready = _ready(qs.iterator(), (page + 1) * per_page + 1)
+    chunk = ready[page * per_page:(page + 1) * per_page]
+    return chunk, len(ready) > (page + 1) * per_page
 
 
 # ---------------------------------------------------------------------------
@@ -271,9 +345,7 @@ def chat_addresses(business, customer):
     """Bot chats that can receive this customer's updates: ``{"telegram": chat_id, "whatsapp": number}``."""
     if customer.account_id is None:
         return {}
-    bot = BotSettings.objects.filter(business=business).first()
-    if bot is None:
-        return {}
+    bot = settings_for(business)
     result = {}
     for identity in ChatIdentity.objects.filter(account_id=customer.account_id, opted_out=False).order_by('-updated_at'):
         if identity.channel in result or not bot.enabled(identity.channel):

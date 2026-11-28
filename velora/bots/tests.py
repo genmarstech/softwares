@@ -155,7 +155,7 @@ class TelegramFlowTests(BotTestCase):
         self.assertIsNotNone(customer.joined_at)
         self.assertEqual(customer.first_channel, 'telegram')
         self.assertIn('welcome to Glow Salon', replies[-1].text)
-        self.assertEqual([o.id for o in replies[-1].options], ['new'])
+        self.assertEqual([o.id for o in replies[-1].options], ['new', 'switch'])
 
     def test_someone_elses_contact_is_refused(self):
         self.tg(text='/start glow-salon')
@@ -444,3 +444,96 @@ class RenderingTests(BotTestCase):
 
     def test_template_params_have_no_new_lines(self):
         self.assertEqual(providers._param('a\nb\t  c'), 'a b c')
+
+
+class FindAnyBusinessTests(BotTestCase):
+    """The Velora WhatsApp number serves every business, not only ones reached by link."""
+
+    def setUp(self):
+        super().setUp()
+        from bookings.models import Location
+        # A second, ready business that never touched its bot settings.
+        self.spa = Business.objects.create(
+            business_owner=self.owner, business_name='Serenity Spa', business_description='Spa',
+            business_category='SP', whatsapp_number='+254700000002', business_email='spa@example.com',
+        )
+        booking_services.ensure_business_defaults(self.spa)
+        booking_services.confirm_opening_hours(self.spa)
+        Service.objects.create(business=self.spa, service_name='Massage', price=Decimal('3000'), duration_minutes=60)
+        BusinessStaff.objects.create(business=self.spa, staff_name='Wema', staff_email='w@example.com', id_number='9')
+        Location.objects.create(business=self.spa, name='Main', address='Westlands, Nairobi')
+        # And one that is not set up yet (no services): never offered.
+        Business.objects.create(
+            business_owner=self.owner, business_name='Serena Nails', business_description='Nails',
+            business_category='SP', whatsapp_number='+254700000003', business_email='n@example.com',
+        )
+
+    def last(self):
+        return self.api.whatsapp()[-1]
+
+    def options(self, payload=None):
+        payload = payload or self.last()
+        action = payload['interactive']['action']
+        if 'buttons' in action:
+            return [b['reply']['id'] for b in action['buttons']]
+        return [r['id'] for r in action['sections'][0]['rows']]
+
+    def test_whatsapp_is_on_for_businesses_by_default(self):
+        from . import booking as svc
+        self.assertTrue(svc.channel_enabled(self.spa, 'whatsapp'))
+        self.assertFalse(svc.channel_enabled(self.spa, 'telegram'))
+
+    def test_hi_without_a_link_offers_search_and_categories(self):
+        self.wa_post([self.wa_text('hi')])
+        self.assertIn('book any Velora salon', self.last()['interactive']['body']['text'])
+        self.assertEqual(self.options(), ['find', 'cats'])
+
+    def test_type_a_name_and_book_there(self):
+        self.wa_post([self.wa_text('serenity')])
+        self.assertEqual(self.options(), ['biz:serenity-spa', 'find'])
+        row = self.last()['interactive']['action']['sections'][0]['rows'][0] if self.last()['interactive']['type'] == 'list' else None
+        if row:
+            self.assertEqual(row['description'], 'Spa · Westlands, Nairobi')
+        self.wa_post([self.wa_tap('biz:serenity-spa')])
+        self.assertIn('welcome to Serenity Spa', self.last()['interactive']['body']['text'])
+        identity = ChatIdentity.objects.get(channel='whatsapp')
+        self.assertEqual(identity.business, self.spa)
+        self.assertTrue(Customer.objects.filter(business=self.spa, account=identity.account).exists())
+
+    def test_search_by_area_and_unready_businesses_are_hidden(self):
+        self.wa_post([self.wa_text('westlands')])
+        self.assertEqual(self.options(), ['biz:serenity-spa', 'find'])
+        self.wa_post([self.wa_text('serena nails')])
+        self.assertIn('could not find', self.last()['interactive']['body']['text'])
+        # The next message is taken as a new search.
+        self.wa_post([self.wa_text('glow')])
+        self.assertEqual(self.options(), ['biz:glow-salon', 'find'])
+
+    def test_browse_by_category(self):
+        self.wa_post([self.wa_text('hi')])
+        self.wa_post([self.wa_tap('cats')])
+        self.assertIn('cat:SP', self.options())
+        self.wa_post([self.wa_tap('cat:SP')])
+        self.assertEqual(self.options(), ['biz:serenity-spa', 'cats'])
+
+    def test_switch_business_from_the_menu(self):
+        self.wa_post([self.wa_text('ref: glow-salon')])
+        self.assertIn('switch', self.options())
+        self.wa_post([self.wa_tap('switch', kind='button_reply')])
+        self.assertIn('biz:glow-salon', self.options())
+        self.wa_post([self.wa_tap('find')])
+        self.wa_post([self.wa_text('spa')])
+        self.assertEqual(self.options()[0], 'biz:serenity-spa')
+
+    def test_unknown_reference_falls_back_to_search(self):
+        self.wa_post([self.wa_text('Hi! I would like to book. (ref: serenity-spa-old)')])
+        self.assertEqual(self.options(), ['biz:serenity-spa', 'find'])
+
+    def test_turned_off_business_is_not_found(self):
+        BotSettings.objects.create(business=self.spa, whatsapp_enabled=False)
+        self.wa_post([self.wa_text('serenity')])
+        self.assertIn('could not find', self.last()['interactive']['body']['text'])
+
+    def test_public_booking_page_gets_the_whatsapp_link(self):
+        data = APIClient().get('/bk/public/serenity-spa/').json()
+        self.assertTrue(data['chat_links']['whatsapp'].startswith('https://wa.me/254700111222?text='))

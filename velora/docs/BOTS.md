@@ -26,6 +26,11 @@ What the bot does:
   continues the chat.
 - **Owner alerts**: new bookings go to the owner's linked Telegram (and, if turned on, the business's
   WhatsApp number) with **Confirm** and **Decline** buttons. Only that chat can use them.
+- **Any business, no link needed** (WhatsApp is on for every business unless the owner turns it off on
+  Channels): a customer who just says "hi" to the Velora number can type a business name or area, or
+  browse by type (salons, barbershops, spas, beauty clinics, beauty professionals), and book there.
+  Only businesses that can take bookings (services, team and confirmed opening hours) are listed.
+  "Other businesses" in the menu switches business. An old or mistyped `ref:` is searched by name.
 - `STOP` turns chat updates off, `START` turns them back on.
 
 Code: `bots/booking.py` (the shared booking service), `bots/engine.py` (the conversation),

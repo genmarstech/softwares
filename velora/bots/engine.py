@@ -173,8 +173,14 @@ class Conversation:
         else:
             ref = REF_RE.search(self.text)
             if ref:
-                self.set_business(svc.find_business(ref.group(1)))
-                self.action = 'menu'
+                found = svc.find_business(ref.group(1))
+                if found is None:
+                    # An old or mistyped reference: look it up by name instead.
+                    self.state['search'] = ref.group(1).replace('-', ' ')
+                    self.action = 'search'
+                else:
+                    self.set_business(found)
+                    self.action = 'menu'
 
         # Owner buttons on a new-booking alert.
         if self.action.startswith(('oc:', 'od:')):
@@ -192,7 +198,21 @@ class Conversation:
         if not self.ensure_account():
             return self.replies
 
+        # Finding a business: works whether or not one is chosen already.
+        name = self.action.partition(':')[0]
+        if name in ('switch', 'find', 'cats', 'cat', 'search'):
+            return self.discover()
+        if self.state.get('awaiting') == 'search' and self.text and not self.action:
+            self.state['search'] = self.text
+            self.action = 'search'
+            return self.discover()
+
         if self.business is None:
+            # Anything they type that is not a greeting is taken as a business name.
+            if self.text and lowered not in GREETINGS and not lowered.startswith('/start'):
+                self.state['search'] = self.text
+                self.action = 'search'
+                return self.discover()
             return self.choose_business()
 
         if not svc.channel_enabled(self.business, self.channel):
@@ -225,15 +245,79 @@ class Conversation:
                  request_contact=True)
         return False
 
-    def choose_business(self):
-        businesses = svc.joined_businesses(self.account)
-        if businesses:
-            self.say('Which business would you like to book with?',
-                     [Option(f'biz:{b.slug}', b.business_name) for b in businesses[:MAX_OPTIONS]])
+    def choose_business(self, intro=''):
+        businesses = svc.joined_businesses(self.account)[:MAX_OPTIONS - 2]
+        options = [Option(f'biz:{b.slug}', b.business_name, 'Book here again') for b in businesses]
+        options += [Option('find', 'Find a business', 'Search by name or area'),
+                    Option('cats', 'Browse by type', 'Salons, barbers, spas and more')]
+        if intro:
+            text = intro
+        elif businesses:
+            text = (f'Hi {first_name(self.identity)}! Where would you like to book? Pick one of your places, '
+                    'or find another Velora business.')
         else:
-            self.say('Open your salon\'s Velora booking link to start, or send its booking reference, '
-                     'like "ref: glow-salon".')
+            text = (f'Hi {first_name(self.identity)}, welcome to Velora! You can book any Velora salon, barber, '
+                    'spa or beauty professional right here. Type the business name, or pick an option.')
+        self.say(text, options)
         return self.replies
+
+    # -- finding a business ---------------------------------------------------
+
+    def discover(self):
+        name, _, arg = self.action.partition(':')
+        if name == 'switch':
+            self.state = {}
+            self.save()
+            return self.choose_business()
+        if name == 'find':
+            self.state = {'awaiting': 'search'}
+            self.save()
+            self.say('Type the name of the business, or the area it is in (for example "Glow" or "Westlands").',
+                     [Option('cats', 'Browse by type'), Option('switch', 'Back')])
+            return self.replies
+        if name == 'cats':
+            self.state = {}
+            self.save()
+            self.say('What are you looking for?',
+                     [Option(f'cat:{code}', label) for code, label in svc.CATEGORY_LABELS.items()]
+                     + [Option('find', 'Search by name')])
+            return self.replies
+        if name == 'cat':
+            code, _, page = arg.partition(':')
+            page = int(page) if page.isdigit() else 0
+            label = svc.CATEGORY_LABELS.get(code)
+            if label is None:
+                return self.discover_reset()
+            found, more = svc.businesses_in_category(code, self.channel, page)
+            if not found:
+                self.say(f'There are no {label.lower()} taking bookings here yet.',
+                         [Option('cats', 'Other types'), Option('find', 'Search by name')])
+                return self.replies
+            options = [Option(f'biz:{b.slug}', b.business_name, _place(b)) for b in found]
+            if more:
+                options.append(Option(f'cat:{code}:{page + 1}', 'More'))
+            options.append(Option('cats', 'Other types'))
+            self.say(f'{label} on Velora. Which one?', options)
+            return self.replies
+        # search
+        query = (self.state.pop('search', '') or arg).strip()
+        self.state.pop('awaiting', None)
+        self.save()
+        found = svc.search_businesses(query, self.channel)
+        if not found:
+            self.state = {'awaiting': 'search'}
+            self.save()
+            self.say(f'I could not find a Velora business matching "{query[:60]}". Check the spelling and type it '
+                     'again, or browse by type.', [Option('cats', 'Browse by type'), Option('switch', 'Back')])
+            return self.replies
+        options = [Option(f'biz:{b.slug}', b.business_name, _place(b)) for b in found]
+        options.append(Option('find', 'Search again'))
+        self.say('Here is what I found. Which one?' if len(found) > 1 else 'Is this the one?', options)
+        return self.replies
+
+    def discover_reset(self):
+        self.action = 'switch'
+        return self.discover()
 
     def route(self):
         action = self.action
@@ -266,6 +350,7 @@ class Conversation:
         options.append(Option('new', 'New booking', 'Choose a service and time'))
         if svc.upcoming(self.account, b):
             options.append(Option('mine', 'My bookings', 'See, move or cancel'))
+        options.append(Option('switch', 'Other businesses', 'Book somewhere else on Velora'))
         self.say(f'Hi {first_name(self.identity)}, welcome to {b.business_name}. What would you like to do?',
                  options)
 
@@ -471,6 +556,14 @@ class Conversation:
             verb = booking.get_status_display()
         self.say(f'{verb}: {booking.customer.full_name}, {booking_line(booking)}. The customer has been told.')
         return self.replies
+
+
+def _place(business):
+    """Short description for a business in a list: its type and first address."""
+    kind = svc.CATEGORY_LABELS.get(business.business_category, '').rstrip('s')
+    location = business.locations.filter(is_active=True).exclude(address='').first()
+    parts = [kind, location.address if location else '']
+    return ' · '.join(p for p in parts if p)
 
 
 def _parse_day(value):
