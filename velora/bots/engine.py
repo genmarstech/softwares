@@ -369,7 +369,7 @@ class Conversation:
         options.append(Option('switch', 'Other businesses', 'Book somewhere else on Velora'))
         # Their booking page link stays in the chat, for booking on the web later.
         self.say(f'Hi {first_name(self.identity)}! {b.business_name}: what would you like to do?\n'
-                 f'Booking page: {svc.booking_link(b)}',
+                 f'Booking page: {svc.booking_link(b)}\nOr just keep going here in the chat.',
                  options)
 
     # -- booking --------------------------------------------------------------
