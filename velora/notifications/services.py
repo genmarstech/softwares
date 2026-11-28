@@ -242,7 +242,7 @@ def _customer_card(booking):
     if c.first_channel:
         lines.append(f'First booked via: {c.first_channel}')
     lines.append(f'Notes: {booking.intake_notes or "none"}')
-    lines.append(f'Open in Velora: {settings.FRONTEND_URL}/dashboard/{booking.business_id}/bookings?booking={booking.id}')
+    lines.append(f'Open in Velora: {settings.FRONTEND_URL}/dashboard/{booking.business.slug}/bookings?booking={booking.id}')
     return '\n'.join(lines)
 
 
