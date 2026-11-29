@@ -8,6 +8,8 @@ anything deferred by quiet hours, retries) are sent by the
 from cron or a systemd timer.
 """
 
+import logging
+import threading
 from datetime import datetime, timedelta
 
 from django.conf import settings
@@ -16,6 +18,8 @@ from django.utils import timezone
 
 from .models import Notification
 from .providers import ProviderError, get_provider
+
+logger = logging.getLogger('velora.notifications')
 
 RETRY_DELAYS_MINUTES = [5, 15, 45]
 CUSTOMER_CHANNELS = ('email', 'sms', 'whatsapp', 'push')
@@ -320,7 +324,31 @@ def send(notification):
 
 
 def _send_now(booking):
-    dispatch_due(booking=booking)
+    """Send this booking's due messages without holding up the request.
+
+    Email, SMS, WhatsApp and Telegram calls can take seconds each, and the API runs
+    a handful of workers, so sending inline made every booking request (and any
+    request queued behind it) wait on outside services. The send now happens on a
+    background thread once the booking is saved. Anything that does not get out
+    (a worker restart, a provider outage) stays queued and the scheduler sends it
+    within a minute; ``send`` locks each row, so nothing goes out twice.
+    """
+    if not getattr(settings, 'VELORA_NOTIFICATIONS_ASYNC', False):
+        dispatch_due(booking=booking)
+        return
+
+    def deliver():
+        from django.db import connection
+        try:
+            dispatch_due(booking=booking)
+        except Exception:  # noqa: BLE001 - the scheduler retries
+            logger.exception('Sending notifications for booking %s failed', booking.pk)
+        finally:
+            connection.close()
+
+    transaction.on_commit(
+        lambda: threading.Thread(target=deliver, name='velora-notify', daemon=True).start()
+    )
 
 
 # ---------------------------------------------------------------------------

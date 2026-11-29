@@ -45,6 +45,10 @@ class BusinessSerializers(serializers.ModelSerializer):
         # The owner's list view annotates this; other callers fall back to a count.
         annotated = getattr(obj, "service_count", None)
         return annotated if annotated is not None else obj.services.count()
+    def validate_business_logo(self, value):
+        from .logos import shrink_logo
+
+        return shrink_logo(value)
 
     def validate_slug(self, value):
         from .slugs import validate_slug_format

@@ -20,6 +20,9 @@ class CustomerAccount(models.Model):
     # Set when the person proved they own the number: WhatsApp messages come from
     # the number itself, and Telegram shares a contact only for the user's own number.
     phone_verified_at = models.DateTimeField(null=True, blank=True)
+    # Google's id for the person, set the first time they sign in with Google. Found by
+    # this before email, so changing the email on the account does not lose the link.
+    google_sub = models.CharField(max_length=255, unique=True, null=True, blank=True)
     is_active = models.BooleanField(default=True)
     last_login = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)

@@ -1,4 +1,8 @@
 from django.db.models import Count, ProtectedError
+import uuid
+
+from django.db import IntegrityError, transaction
+from django.db.models import ProtectedError
 from rest_framework import status, viewsets
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
@@ -21,12 +25,47 @@ class BusinessViewSets(viewsets.ModelViewSet):
             .order_by('-created_at')
         )
 
+    def _creation_request_id(self):
+        raw = self.request.data.get('creation_request_id') or ''
+        try:
+            return uuid.UUID(str(raw))
+        except ValueError:
+            return None
+
+    def _already_created(self, request_id):
+        if request_id is None:
+            return None
+        return Business.objects.filter(
+            business_owner=self.request.user, creation_request_id=request_id
+        ).first()
+
+    def create(self, request, *args, **kwargs):
+        # A retry of an attempt that already went through (the browser gave up
+        # waiting, but the server finished) gets that business back, not a
+        # "you already have this business" error or a second copy.
+        request_id = self._creation_request_id()
+        existing = self._already_created(request_id)
+        if existing is not None:
+            return Response(self.get_serializer(existing).data, status=status.HTTP_200_OK)
+        try:
+            return super().create(request, *args, **kwargs)
+        except IntegrityError:
+            # Two attempts with the same id arrived together; the other one won.
+            existing = self._already_created(request_id)
+            if existing is None:
+                raise
+            return Response(self.get_serializer(existing).data, status=status.HTTP_200_OK)
+
     def perform_create(self, serializer):
-        business = serializer.save(business_owner=self.request.user)
-        # Every business starts with a booking policy and default opening hours,
-        # so the availability engine has something to work with straight away.
-        from bookings.services import ensure_business_defaults
-        ensure_business_defaults(business)
+        with transaction.atomic():
+            business = serializer.save(
+                business_owner=self.request.user,
+                creation_request_id=self._creation_request_id(),
+            )
+            # Every business starts with a booking policy and default opening hours,
+            # so the availability engine has something to work with straight away.
+            from bookings.services import ensure_business_defaults
+            ensure_business_defaults(business)
 
 
 class ServicesViewSet(BusinessScopedMixin, viewsets.ModelViewSet):

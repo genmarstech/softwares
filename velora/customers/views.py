@@ -23,13 +23,13 @@ from rest_framework.views import APIView
 from bookings.models import Booking
 from bookings.serializers import PublicBookingSerializer
 from bookings.views import public_business
-from identity import password_reset
+from identity import google, password_reset
 
 from . import services
 from .models import CustomerAccount
 from .serializers import (
-    LoginSerializer, PasswordResetConfirmSerializer, PasswordResetRequestSerializer, ProfileSerializer,
-    RegisterSerializer,
+    GoogleFinishSerializer, LoginSerializer, PasswordResetConfirmSerializer, PasswordResetRequestSerializer,
+    ProfileSerializer, RegisterSerializer,
 )
 
 INVALID_LOGIN = 'That phone number and password do not match an account.'
@@ -59,6 +59,9 @@ def session_payload(request, account, business=None):
         'authenticated': account is not None,
         'account': services.account_payload(account),
         'joined': customer is not None,
+        # Whether to offer "Continue with Google", and a Google sign-in waiting for a phone number.
+        'google_sign_in': google.enabled(),
+        'google_pending': None if account else services.google_pending_payload(request),
         'csrfToken': get_token(request),
     }
 
@@ -219,6 +222,32 @@ class PasswordResetConfirmView(CustomerAPIView):
         if business is not None:
             services.join_business(account, business)
         services.sign_in(request, account)
+        return Response(session_payload(request, account, business))
+
+
+class GoogleFinishView(CustomerAPIView):
+    """POST ``{business, phone_number, full_name?}``: finish a Google sign-in that needs a phone number.
+
+    Google starts and ends at ``/idn/api/auth/google/`` (shared with business owners); this is
+    only the extra step for a customer Google could not match to one account.
+    """
+
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'customer_auth'
+
+    def post(self, request):
+        s = GoogleFinishSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+        data = s.validated_data
+        business = public_business(data['business'])
+        try:
+            account = services.finish_google_sign_in(
+                request, data['phone_number'], business, data.get('full_name', ''))
+        except services.GoogleSignInError as exc:
+            body = {'detail': exc.message, 'code': exc.code}
+            if exc.field:
+                body[exc.field] = [exc.message]
+            return Response(body, status=status.HTTP_400_BAD_REQUEST)
         return Response(session_payload(request, account, business))
 
 

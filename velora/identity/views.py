@@ -1,9 +1,14 @@
+import logging
+from urllib.parse import urlencode
+
 from django.conf import settings
 from django.contrib.auth import authenticate, get_user_model, login, logout
 from django.contrib.auth.password_validation import validate_password
 from django.contrib.auth.tokens import default_token_generator
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.http import Http404, HttpResponseRedirect
 from django.middleware.csrf import get_token
+from django.urls import reverse
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import ensure_csrf_cookie
 from rest_framework import status
@@ -12,10 +17,11 @@ from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
-from . import password_reset
+from . import google, password_reset
 from .serializers import PasswordResetConfirmSerializer, PasswordResetRequestSerializer, RegistrationSerializer
 
 FirstUser = get_user_model()
+logger = logging.getLogger('velora.google')
 
 
 def user_payload(user):
@@ -99,11 +105,13 @@ class getCurrentUser(APIView):
         user = request.user
         if not user.is_authenticated:
             return Response(
-                {"authenticated": False, "user": None, "csrfToken": get_token(request)},
+                {"authenticated": False, "user": None, "google_sign_in": google.enabled(),
+                 "csrfToken": get_token(request)},
                 status=status.HTTP_200_OK,
             )
         return Response(
-            {"authenticated": True, "user": user_payload(user), "csrfToken": get_token(request)},
+            {"authenticated": True, "user": user_payload(user), "google_sign_in": google.enabled(),
+             "csrfToken": get_token(request)},
             status=status.HTTP_200_OK,
         )
 
@@ -138,7 +146,8 @@ class PasswordResetRequestView(APIView):
         s.is_valid(raise_exception=True)
         email = s.validated_data['email']
         user = FirstUser.objects.filter(email__iexact=email, is_active=True).first()
-        if user is not None and user.has_usable_password() and password_reset.allow_email('owner', user.pk):
+        # Owners who signed up with Google have no password yet; this is how they set one.
+        if user is not None and password_reset.allow_email('owner', user.pk):
             send_owner_reset_email(user)
         return Response({'message': password_reset.GENERIC_MESSAGE}, status=status.HTTP_200_OK)
 
@@ -209,3 +218,121 @@ class PasswordResetConfirmView(APIView):
             'user': user_payload(user),
             'csrfToken': get_token(request),
         })
+
+
+# ------------------------------------------------------------------
+# Sign in with Google (business owners and customers)
+#
+# The browser is sent to start/ and comes back to callback/, both on the API's
+# own address. That is deliberate: the session cookie belongs to the API host,
+# so the callback must be served there for the sign-in to stick. Afterwards the
+# person is sent on to the frontend, which reads the session as usual.
+# ------------------------------------------------------------------
+
+def _safe_next(value, default):
+    """Only paths on our own frontend, never another site (an open redirect)."""
+    value = str(value or '')
+    if not value.startswith('/') or value.startswith('//') or '\\' in value or any(c in value for c in '\r\n'):
+        return default
+    return value
+
+
+def _frontend(path, **params):
+    if params:
+        path = f'{path}{"&" if "?" in path else "?"}{urlencode(params)}'
+    return HttpResponseRedirect(f'{settings.FRONTEND_URL}{path}')
+
+
+def _redirect_uri(request):
+    return settings.GOOGLE_REDIRECT_URI or request.build_absolute_uri(reverse('google_callback'))
+
+
+class GoogleStartView(APIView):
+    """GET ``?as=owner|customer&business=<slug>&next=<path>``: send the browser to Google.
+
+    ``business`` is required for customers (Google sign-in joins them to that business).
+    """
+
+    authentication_classes = []
+    permission_classes = [AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'google_auth'
+
+    def get(self, request):
+        if not google.enabled():
+            raise Http404
+        role = request.query_params.get('as') or 'owner'
+        if role == 'customer':
+            from bookings.models import Business
+
+            slug = (request.query_params.get('business') or '').strip().lower()
+            business = Business.objects.filter(slug=slug).first() if slug else None
+            if business is None:
+                return _frontend('/', google_error='failed')
+            context = {'role': 'customer', 'business': business.slug,
+                       'next': _safe_next(request.query_params.get('next'), f'/book/{business.slug}')}
+        else:
+            context = {'role': 'owner', 'next': _safe_next(request.query_params.get('next'), '/businesses')}
+        return HttpResponseRedirect(google.begin(request.session, _redirect_uri(request), context))
+
+
+class GoogleCallbackView(APIView):
+    """GET: Google sends the browser back here with ``code`` and ``state``.
+
+    Owners are matched by email (unique and now proved by Google); an unknown email
+    creates an account with no password, which lands on business set-up like any
+    new sign-up. Customers go through ``customers.services.start_google_sign_in``.
+    Refusals go back to the frontend as ``?google_error=<code>``: cancelled, expired,
+    unverified, inactive or failed.
+    """
+
+    authentication_classes = []
+    permission_classes = [AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'google_auth'
+
+    def get(self, request):
+        if not google.enabled():
+            raise Http404
+        attempt = None
+        try:
+            attempt = google.pop_attempt(request.session, request.query_params.get('state'))
+            if request.query_params.get('error'):
+                # access_denied when they press Cancel on Google's screen.
+                raise google.GoogleError('cancelled', request.query_params.get('error'))
+            identity = google.identity_from_code(request.query_params.get('code') or '', attempt)
+            if attempt['role'] == 'customer':
+                return self.customer(request, identity, attempt)
+            return self.owner(request, identity, attempt)
+        except google.GoogleError as exc:
+            attempt = attempt or exc.attempt or {}
+            logger.info('Google sign-in refused (%s): %s', exc.code, exc)
+            if attempt.get('role') == 'customer':
+                return _frontend(attempt['next'], google_error=exc.code)
+            return _frontend('/login', google_error=exc.code)
+
+    def owner(self, request, identity, attempt):
+        user = FirstUser.objects.filter(email__iexact=identity['email']).first()
+        if user is None:
+            user = FirstUser.objects.create_user(
+                identity['email'], None, full_name=identity['name'] or identity['email'].split('@')[0])
+        elif not user.is_active:
+            raise google.GoogleError('inactive', 'owner account is inactive', attempt)
+        login(request, user, backend='django.contrib.auth.backends.ModelBackend')
+        return _frontend(attempt['next'])
+
+    def customer(self, request, identity, attempt):
+        from bookings.views import public_business
+        from customers import services as customer_services
+
+        try:
+            business = public_business(attempt['business'])
+        except Http404:
+            raise google.GoogleError('failed', 'business gone', attempt)
+        try:
+            account = customer_services.start_google_sign_in(request, identity, business)
+        except customer_services.GoogleSignInError as exc:
+            raise google.GoogleError(exc.code, exc.message, attempt)
+        if account is None:
+            return _frontend(attempt['next'], google='finish')
+        return _frontend(attempt['next'])
