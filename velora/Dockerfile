@@ -29,6 +29,10 @@ USER velora
 
 EXPOSE 8000
 
+# gthread: each worker serves several requests at once, so one slow request (a big
+# upload on a slow connection, a provider that is taking its time) no longer makes
+# every other request wait for a free worker.
 CMD ["gunicorn", "velora_main.wsgi:application", \
-     "--bind", "0.0.0.0:8000", "--workers", "3", "--timeout", "60", \
+     "--bind", "0.0.0.0:8000", "--workers", "3", "--worker-class", "gthread", "--threads", "4", \
+     "--timeout", "60", \
      "--access-logfile", "-", "--error-logfile", "-"]

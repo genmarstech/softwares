@@ -12,6 +12,7 @@ https://docs.djangoproject.com/en/6.1/ref/settings/
 
 from pathlib import Path
 import os
+import sys
 from dotenv import load_dotenv
 
 
@@ -303,6 +304,13 @@ GOOGLE_CLIENT_ID = os.getenv('GOOGLE_CLIENT_ID', '').strip()
 GOOGLE_CLIENT_SECRET = os.getenv('GOOGLE_CLIENT_SECRET', '').strip()
 GOOGLE_REDIRECT_URI = os.getenv('GOOGLE_REDIRECT_URI', '').strip()
 
+# Booking confirmations, cancellations etc. are sent on a background thread after the
+# booking is saved, so a slow provider never holds up an API request (see
+# notifications/services.py:_send_now). Off under `manage.py test`, which checks the
+# sends inline.
+VELORA_NOTIFICATIONS_ASYNC = (
+    os.getenv('VELORA_NOTIFICATIONS_ASYNC', '1') != '0' and 'test' not in sys.argv[1:2]
+)
 # Telegram and WhatsApp bots (app ``bots``, setup in docs/BOTS.md).
 # Telegram: create the bot with @BotFather.
 TELEGRAM_BOT_TOKEN = os.getenv('TELEGRAM_BOT_TOKEN', '')

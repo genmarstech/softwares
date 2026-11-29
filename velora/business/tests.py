@@ -1,3 +1,88 @@
-from django.test import TestCase
+import io
+import shutil
+import tempfile
+import uuid
 
-# Create your tests here.
+from django.contrib.auth import get_user_model
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import TestCase, override_settings
+from PIL import Image
+from rest_framework.test import APIClient
+
+from .models import Business
+
+MEDIA = tempfile.mkdtemp()
+
+
+def photo(size=(3000, 2000), fmt='JPEG', name='phone-photo.jpg'):
+    buf = io.BytesIO()
+    Image.new('RGB', size, (120, 140, 110)).save(buf, format=fmt)
+    return SimpleUploadedFile(name, buf.getvalue(), content_type=f'image/{fmt.lower()}')
+
+
+@override_settings(MEDIA_ROOT=MEDIA)
+class CreateBusinessTests(TestCase):
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        shutil.rmtree(MEDIA, ignore_errors=True)
+
+    def setUp(self):
+        User = get_user_model()
+        self.owner = User.objects.create_user('owner@example.com', 'pass-12345', full_name='Owner One')
+        self.client = APIClient()
+        self.client.force_authenticate(self.owner)
+
+    def payload(self, **extra):
+        return {
+            'business_name': 'Glow Salon',
+            'business_description': 'Hair and nails',
+            'business_category': 'SC',
+            'whatsapp_number': '+254700000000',
+            'business_email': 'glow@example.com',
+            'number_of_service_users': 2,
+            **extra,
+        }
+
+    def test_retry_with_same_request_id_returns_the_first_business(self):
+        request_id = str(uuid.uuid4())
+        first = self.client.post('/bn/business/', self.payload(creation_request_id=request_id), format='multipart')
+        self.assertEqual(first.status_code, 201, first.content)
+        again = self.client.post('/bn/business/', self.payload(creation_request_id=request_id), format='multipart')
+        self.assertEqual(again.status_code, 200, again.content)
+        self.assertEqual(again.json()['id'], first.json()['id'])
+        self.assertEqual(Business.objects.filter(business_owner=self.owner).count(), 1)
+
+    def test_a_new_attempt_still_reports_the_duplicate_name(self):
+        self.client.post('/bn/business/', self.payload(creation_request_id=str(uuid.uuid4())), format='multipart')
+        other = self.client.post('/bn/business/', self.payload(creation_request_id=str(uuid.uuid4())), format='multipart')
+        self.assertEqual(other.status_code, 400)
+        self.assertIn('business_name', other.json())
+
+    def test_works_without_a_request_id(self):
+        response = self.client.post('/bn/business/', self.payload(), format='multipart')
+        self.assertEqual(response.status_code, 201, response.content)
+        # Opening hours and the booking policy are created with the business.
+        from bookings.models import WorkingHours
+        self.assertEqual(WorkingHours.objects.filter(business_id=response.json()['id']).count(), 7)
+
+    def test_large_phone_photo_logo_is_scaled_down(self):
+        response = self.client.post(
+            '/bn/business/', self.payload(business_logo=photo()), format='multipart',
+        )
+        self.assertEqual(response.status_code, 201, response.content)
+        business = Business.objects.get(pk=response.json()['id'])
+        with Image.open(business.business_logo.path) as stored:
+            self.assertLessEqual(max(stored.size), 512)
+
+    def test_transparent_png_logo_keeps_transparency(self):
+        buf = io.BytesIO()
+        Image.new('RGBA', (1200, 1200), (0, 0, 0, 0)).save(buf, format='PNG')
+        logo = SimpleUploadedFile('logo.png', buf.getvalue(), content_type='image/png')
+        response = self.client.post('/bn/business/', self.payload(business_logo=logo), format='multipart')
+        self.assertEqual(response.status_code, 201, response.content)
+        business = Business.objects.get(pk=response.json()['id'])
+        self.assertTrue(business.business_logo.name.endswith('.png'))
+        with Image.open(business.business_logo.path) as stored:
+            self.assertEqual(stored.mode, 'RGBA')
+            self.assertLessEqual(max(stored.size), 512)
