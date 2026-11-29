@@ -26,12 +26,20 @@ class Business(models.Model):
         default=1,
         help_text='How many people deliver services at this business',
     )
+    # Sent by the onboarding form with every "Create business" attempt. A retry after
+    # a timeout carries the same id, so it returns the business the first attempt
+    # made instead of creating a second one.
+    creation_request_id = models.UUIDField(null=True, blank=True, editable=False)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
 
     class Meta:
         constraints = [
+            UniqueConstraint(
+                fields=['business_owner', 'creation_request_id'],
+                name='unique_owner_business_creation_request',
+            ),
             # This prevents the SAME owner from creating the SAME business name under the SAME category twice.
             UniqueConstraint(
                 fields=['business_owner', 'business_name', 'business_category'],

@@ -38,6 +38,11 @@ class BusinessSerializers(serializers.ModelSerializer):
         read_only_fields = ["id", "created_at", "updated_at"]
         extra_kwargs = {"slug": {"required": False, "validators": []}}
 
+    def validate_business_logo(self, value):
+        from .logos import shrink_logo
+
+        return shrink_logo(value)
+
     def validate_slug(self, value):
         from .slugs import validate_slug_format
 

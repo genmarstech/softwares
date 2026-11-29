@@ -12,6 +12,7 @@ https://docs.djangoproject.com/en/6.1/ref/settings/
 
 from pathlib import Path
 import os
+import sys
 from dotenv import load_dotenv
 
 
@@ -293,6 +294,13 @@ PASSWORD_RESET_TIMEOUT = int(os.getenv('PASSWORD_RESET_TIMEOUT', str(60 * 60)))
 # Reset emails go out on a background thread so the response time does not show whether
 # an account exists. Tests turn this off.
 VELORA_RESET_EMAIL_ASYNC = os.getenv('VELORA_RESET_EMAIL_ASYNC', '1') != '0'
+# Booking confirmations, cancellations etc. are sent on a background thread after the
+# booking is saved, so a slow provider never holds up an API request (see
+# notifications/services.py:_send_now). Off under `manage.py test`, which checks the
+# sends inline.
+VELORA_NOTIFICATIONS_ASYNC = (
+    os.getenv('VELORA_NOTIFICATIONS_ASYNC', '1') != '0' and 'test' not in sys.argv[1:2]
+)
 # Telegram and WhatsApp bots (app ``bots``, setup in docs/BOTS.md).
 # Telegram: create the bot with @BotFather.
 TELEGRAM_BOT_TOKEN = os.getenv('TELEGRAM_BOT_TOKEN', '')
