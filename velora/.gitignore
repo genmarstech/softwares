@@ -8,3 +8,5 @@ media/
 .env.production
 staticfiles/
 backups/
+# Google OAuth client downloads: the secret goes in .env.production instead.
+client_secret*.json

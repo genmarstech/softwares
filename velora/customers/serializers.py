@@ -70,3 +70,9 @@ class PasswordResetConfirmSerializer(serializers.Serializer):
     uid = serializers.CharField(max_length=64)
     token = serializers.CharField(max_length=128)
     password = serializers.CharField(write_only=True, max_length=128)
+
+
+class GoogleFinishSerializer(serializers.Serializer):
+    business = serializers.CharField(max_length=80)
+    phone_number = PhoneField(max_length=30)
+    full_name = serializers.CharField(max_length=255, required=False, allow_blank=True)
