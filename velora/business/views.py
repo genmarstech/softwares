@@ -1,3 +1,4 @@
+from django.db.models import Count, ProtectedError
 import uuid
 
 from django.db import IntegrityError, transaction
@@ -18,7 +19,11 @@ class BusinessViewSets(viewsets.ModelViewSet):
     permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
-        return Business.objects.filter(business_owner=self.request.user).order_by('-created_at')
+        return (
+            Business.objects.filter(business_owner=self.request.user)
+            .annotate(service_count=Count("services", distinct=True))
+            .order_by('-created_at')
+        )
 
     def _creation_request_id(self):
         raw = self.request.data.get('creation_request_id') or ''
