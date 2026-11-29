@@ -35,6 +35,10 @@ class ConsoleProvider:
         )
         return f'console-{uuid.uuid4().hex[:12]}'
 
+    def send_email(self, *, to, subject, text, html, from_name='', reply_to='', idempotency_key=''):
+        logger.info('[EMAIL] to %s: %s\n%s', to, subject, text)
+        return f'console-{uuid.uuid4().hex[:12]}'
+
 
 class ResendProvider:
     name = 'resend'
@@ -82,14 +86,29 @@ class ResendProvider:
         return data
 
     def send(self, notification):
+        return self._post(self.payload(notification), f'velora-notification-{notification.pk}')
+
+    def send_email(self, *, to, subject, text, html, from_name='', reply_to='', idempotency_key=''):
+        """Send one email that is not in the notification log (password resets)."""
+        if '<' in self.from_email:
+            sender = self.from_email
+        else:
+            name = self._clean(from_name or self.from_name)
+            sender = f'"{name}" <{self.from_email}>' if name else self.from_email
+        data = {'from': sender, 'to': [to], 'subject': subject, 'text': text, 'html': html}
+        if reply_to:
+            data['reply_to'] = reply_to
+        return self._post(data, idempotency_key or f'velora-email-{uuid.uuid4().hex}')
+
+    def _post(self, data, idempotency_key):
         request = urllib.request.Request(
             self.endpoint,
-            data=json.dumps(self.payload(notification)).encode(),
+            data=json.dumps(data).encode(),
             headers={
                 'Authorization': f'Bearer {self.api_key}',
                 'Content-Type': 'application/json',
                 'User-Agent': 'velora-notifications',
-                'Idempotency-Key': f'velora-notification-{notification.pk}',
+                'Idempotency-Key': idempotency_key,
             },
             method='POST',
         )

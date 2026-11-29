@@ -6,10 +6,12 @@ A signed-in customer is remembered in the Django session under
 is not mixed up with the customer they sign in as.
 """
 
+from django.contrib.auth.tokens import PasswordResetTokenGenerator
 from django.db import transaction
 from django.db.models import Q
 from django.middleware.csrf import CsrfViewMiddleware
 from django.utils import timezone
+from django.utils.crypto import constant_time_compare, salted_hmac
 from rest_framework.exceptions import PermissionDenied
 
 from bookings.models import Booking, Customer
@@ -18,6 +20,9 @@ from .models import CustomerAccount
 from .phones import normalize_phone, same_phone
 
 SESSION_KEY = '_velora_customer_account'
+# A fingerprint of the password the customer signed in with, so changing the
+# password (e.g. through "Forgot password") signs out their other browsers.
+SESSION_HASH_KEY = '_velora_customer_hash'
 SETUP_SHARE_TARGET = 5
 
 
@@ -45,9 +50,18 @@ def current_account(request):
     if not account_id:
         return None
     account = CustomerAccount.objects.filter(pk=account_id, is_active=True).first()
+    saved_hash = session.get(SESSION_HASH_KEY)
+    # Sessions from before the fingerprint existed have none; they stay signed in.
+    if account is not None and saved_hash and not constant_time_compare(saved_hash, session_hash(account)):
+        account = None
     if account is None:
         session.pop(SESSION_KEY, None)
+        session.pop(SESSION_HASH_KEY, None)
     return account
+
+
+def session_hash(account):
+    return salted_hmac('velora.customers.session', account.password, algorithm='sha256').hexdigest()
 
 
 def sign_in(request, account):
@@ -57,6 +71,7 @@ def sign_in(request, account):
         # New identity in this browser: issue a fresh session id (session fixation).
         session.cycle_key()
     session[SESSION_KEY] = account.pk
+    session[SESSION_HASH_KEY] = session_hash(account)
     account.last_login = timezone.now()
     account.save(update_fields=['last_login'])
 
@@ -64,6 +79,7 @@ def sign_in(request, account):
 def sign_out(request):
     django_request = getattr(request, '_request', request)
     django_request.session.pop(SESSION_KEY, None)
+    django_request.session.pop(SESSION_HASH_KEY, None)
 
 
 def find_account(phone_number):
@@ -71,6 +87,35 @@ def find_account(phone_number):
     if not phone:
         return None
     return CustomerAccount.objects.filter(phone_number=phone).first()
+
+
+def find_accounts_for_reset(identifier):
+    """Active accounts a "Forgot password" request points at: by phone number, or by email.
+
+    Only accounts with an email address can get a reset link for now. (Phones are not
+    verified on the web; a WhatsApp code can come later.)
+    """
+    identifier = (identifier or '').strip()
+    if '@' in identifier:
+        accounts = CustomerAccount.objects.filter(email__iexact=identifier, is_active=True)[:3]
+    else:
+        account = find_account(identifier)
+        accounts = [account] if account is not None and account.is_active else []
+    return [a for a in accounts if a.email]
+
+
+class CustomerResetTokenGenerator(PasswordResetTokenGenerator):
+    """Reset tokens for customer accounts: expire, and stop working once the password
+    changes or the customer signs in."""
+
+    key_salt = 'velora.customers.CustomerResetTokenGenerator'
+
+    def _make_hash_value(self, account, timestamp):
+        login = '' if account.last_login is None else account.last_login.replace(microsecond=0, tzinfo=None)
+        return f'{account.pk}{account.password}{login}{timestamp}{account.phone_number}{account.email}'
+
+
+reset_tokens = CustomerResetTokenGenerator()
 
 
 def membership(account, business):

@@ -150,6 +150,9 @@ REST_FRAMEWORK = {
         'public_track': '300/hour',
         # Customer sign-up and sign-in on booking links (per IP).
         'customer_auth': '20/hour',
+        # Forgot password: asking for a link, and opening/using one (per IP).
+        'password_reset': '10/hour',
+        'password_reset_confirm': '30/hour',
     },
 }
 
@@ -285,6 +288,11 @@ VELORA_EMAIL_FROM_NAME = os.getenv('VELORA_EMAIL_FROM_NAME', 'Velora')
 # Credited in every email footer as Velora's parent company.
 VELORA_PARENT_COMPANY = os.getenv('VELORA_PARENT_COMPANY', 'Genmars Tech')
 VELORA_PARENT_COMPANY_URL = os.getenv('VELORA_PARENT_COMPANY_URL', '')
+# Forgot password (identity/password_reset.py): how long a reset link works, in seconds.
+PASSWORD_RESET_TIMEOUT = int(os.getenv('PASSWORD_RESET_TIMEOUT', str(60 * 60)))
+# Reset emails go out on a background thread so the response time does not show whether
+# an account exists. Tests turn this off.
+VELORA_RESET_EMAIL_ASYNC = os.getenv('VELORA_RESET_EMAIL_ASYNC', '1') != '0'
 # Telegram and WhatsApp bots (app ``bots``, setup in docs/BOTS.md).
 # Telegram: create the bot with @BotFather.
 TELEGRAM_BOT_TOKEN = os.getenv('TELEGRAM_BOT_TOKEN', '')

@@ -57,3 +57,16 @@ class ProfileSerializer(serializers.Serializer):
         if len(value) < 2:
             raise serializers.ValidationError('Please enter your name.')
         return value
+
+
+class PasswordResetRequestSerializer(serializers.Serializer):
+    business = serializers.CharField(max_length=80)
+    # Phone number or email address.
+    identifier = serializers.CharField(max_length=254)
+
+
+class PasswordResetConfirmSerializer(serializers.Serializer):
+    business = serializers.CharField(max_length=80, required=False, allow_blank=True)
+    uid = serializers.CharField(max_length=64)
+    token = serializers.CharField(max_length=128)
+    password = serializers.CharField(write_only=True, max_length=128)
