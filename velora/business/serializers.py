@@ -18,6 +18,8 @@ class BusinessSerializers(serializers.ModelSerializer):
     business_category_label = serializers.CharField(
         source="get_business_category_display", read_only=True
     )
+    # Shown on the owner's "Select a business" cards.
+    service_count = serializers.SerializerMethodField()
 
     class Meta:
         model = Business
@@ -32,11 +34,17 @@ class BusinessSerializers(serializers.ModelSerializer):
             "business_email",
             "business_logo",
             "number_of_service_users",
+            "service_count",
             "created_at",
             "updated_at",
         ]
         read_only_fields = ["id", "created_at", "updated_at"]
         extra_kwargs = {"slug": {"required": False, "validators": []}}
+
+    def get_service_count(self, obj) -> int:
+        # The owner's list view annotates this; other callers fall back to a count.
+        annotated = getattr(obj, "service_count", None)
+        return annotated if annotated is not None else obj.services.count()
 
     def validate_slug(self, value):
         from .slugs import validate_slug_format

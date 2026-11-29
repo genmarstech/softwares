@@ -1,4 +1,4 @@
-from django.db.models import ProtectedError
+from django.db.models import Count, ProtectedError
 from rest_framework import status, viewsets
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
@@ -15,7 +15,11 @@ class BusinessViewSets(viewsets.ModelViewSet):
     permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
-        return Business.objects.filter(business_owner=self.request.user).order_by('-created_at')
+        return (
+            Business.objects.filter(business_owner=self.request.user)
+            .annotate(service_count=Count("services", distinct=True))
+            .order_by('-created_at')
+        )
 
     def perform_create(self, serializer):
         business = serializer.save(business_owner=self.request.user)
