@@ -6,6 +6,9 @@ towards the business's "share your link" setup step. Their bookings then
 appear in a history with one-tap rebooking.
 """
 
+from django.conf import settings
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import Prefetch
 from django.middleware.csrf import get_token
 from django.utils import timezone
@@ -20,10 +23,14 @@ from rest_framework.views import APIView
 from bookings.models import Booking
 from bookings.serializers import PublicBookingSerializer
 from bookings.views import public_business
+from identity import password_reset
 
 from . import services
 from .models import CustomerAccount
-from .serializers import LoginSerializer, ProfileSerializer, RegisterSerializer
+from .serializers import (
+    LoginSerializer, PasswordResetConfirmSerializer, PasswordResetRequestSerializer, ProfileSerializer,
+    RegisterSerializer,
+)
 
 INVALID_LOGIN = 'That phone number and password do not match an account.'
 
@@ -125,6 +132,94 @@ class LogoutView(CustomerAPIView):
     def post(self, request):
         services.sign_out(request)
         return Response(session_payload(request, None))
+
+
+class PasswordResetRequestView(CustomerAPIView):
+    """POST ``{business, identifier}``: email a reset link to the account with that phone or email.
+
+    Always gives the same answer, so it cannot tell anyone whether a number has an account.
+    The link opens on the same business's booking page.
+    """
+
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'password_reset'
+
+    def post(self, request):
+        s = PasswordResetRequestSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+        business = public_business(s.validated_data['business'])
+        for account in services.find_accounts_for_reset(s.validated_data['identifier']):
+            if password_reset.allow_email('customer', account.pk):
+                send_customer_reset_email(account, business)
+        return Response({'message': password_reset.GENERIC_MESSAGE})
+
+
+def customer_reset_link(account, business):
+    uid = password_reset.encode_uid(account.pk)
+    token = services.reset_tokens.make_token(account)
+    return f'{settings.FRONTEND_URL}/book/{business.slug}/reset-password?uid={uid}&token={token}'
+
+
+def send_customer_reset_email(account, business):
+    first_name = account.full_name.split(' ')[0] or 'there'
+    digits = ''.join(c for c in account.phone_number if c.isdigit())
+    body = '\n'.join([
+        f'Hi {first_name},',
+        f'We received a request to reset the password you use to book with {business.business_name} '
+        f'on Velora (phone number ending {digits[-3:]}).',
+        f'Choose a new password: {customer_reset_link(account, business)}',
+        f'This link works once and expires in {password_reset.link_minutes()} minutes. '
+        'Your new password works at every business you book with on Velora.',
+        "If you didn't ask for this, you can ignore this email. Your password stays the same.",
+        '— The Velora team',
+    ])
+    password_reset.send_reset_email(
+        to=account.email, subject=f'Reset your password · {business.business_name}', body=body,
+        business=business, for_customer=True,
+    )
+
+
+class PasswordResetValidateView(CustomerAPIView):
+    """POST ``{uid, token}``: is this reset link still good?"""
+
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'password_reset_confirm'
+
+    def post(self, request):
+        account = password_reset.account_from_link(
+            CustomerAccount, services.reset_tokens, request.data.get('uid'), request.data.get('token'))
+        if account is None:
+            return Response({'valid': False, 'detail': password_reset.INVALID_LINK},
+                            status=status.HTTP_400_BAD_REQUEST)
+        return Response({'valid': True, 'first_name': account.full_name.split(' ')[0]})
+
+
+class PasswordResetConfirmView(CustomerAPIView):
+    """POST ``{uid, token, password, business?}``: set the new password and sign the customer in."""
+
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'password_reset_confirm'
+
+    def post(self, request):
+        s = PasswordResetConfirmSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+        data = s.validated_data
+        account = password_reset.account_from_link(
+            CustomerAccount, services.reset_tokens, data['uid'], data['token'])
+        if account is None:
+            return Response({'detail': password_reset.INVALID_LINK, 'code': 'invalid_link'},
+                            status=status.HTTP_400_BAD_REQUEST)
+        try:
+            validate_password(data['password'])
+        except DjangoValidationError as exc:
+            return Response({'password': list(exc.messages)}, status=status.HTTP_400_BAD_REQUEST)
+        account.set_password(data['password'])
+        account.save(update_fields=['password', 'updated_at'])
+        business = public_business(data['business']) if data.get('business') else None
+        if business is not None:
+            services.join_business(account, business)
+        services.sign_in(request, account)
+        return Response(session_payload(request, account, business))
 
 
 class JoinView(CustomerAPIView):

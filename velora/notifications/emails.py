@@ -31,12 +31,7 @@ def parent_company():
 
 def text_footer(notification):
     """Footer for the plain-text part of an email."""
-    business = notification.business
-    if notification.recipient_type == 'customer' and business and business.business_name:
-        line = f'Sent for {business.business_name} by Velora.'
-    else:
-        line = 'Velora · Bookings & appointments.'
-    return f'--\n{line} Velora is a product of {parent_company()}.'
+    return text_footer_for(notification.business, notification.recipient_type == 'customer')
 
 
 def _blocks(body):
@@ -68,23 +63,41 @@ def _blocks(body):
 
 def render_html(notification):
     business = notification.business
-    blocks, buttons, signoff = _blocks(notification.body or '')
-    for_customer = notification.recipient_type == 'customer'
-    subject = notification.subject or notification.get_event_display()
+    return render_email(
+        subject=notification.subject or notification.get_event_display(),
+        body=notification.body or '',
+        business=business,
+        for_customer=notification.recipient_type == 'customer',
+    )
+
+
+def render_email(*, subject, body, business=None, for_customer=False):
+    """Velora's branded HTML for any email, also used outside the notification log (password resets)."""
+    blocks, buttons, signoff = _blocks(body)
     name = business.business_name if business else ''
+    for_customer = bool(for_customer and name)
     # The business name already heads customer emails, so drop it from the heading.
-    heading = subject.removesuffix(f' · {name}') if for_customer and name else subject
+    heading = subject.removesuffix(f' · {name}') if for_customer else subject
     return render_to_string('notifications/email.html', {
         'subject': subject,
         'heading': heading,
-        'can_reply': bool(for_customer and business and business.business_email),
+        'can_reply': bool(for_customer and business.business_email),
         'blocks': blocks,
         'buttons': buttons,
         'signoff': signoff,
         'for_customer': for_customer,
-        'business_name': business.business_name if business else '',
+        'business_name': name,
         'logo_url': logo_url(),
         'site_url': settings.FRONTEND_URL,
         'parent_company': parent_company(),
         'parent_company_url': getattr(settings, 'VELORA_PARENT_COMPANY_URL', ''),
     })
+
+
+def text_footer_for(business=None, for_customer=False):
+    """Plain-text footer for an email that is not in the notification log."""
+    if for_customer and business and business.business_name:
+        line = f'Sent for {business.business_name} by Velora.'
+    else:
+        line = 'Velora · Bookings & appointments.'
+    return f'--\n{line} Velora is a product of {parent_company()}.'
