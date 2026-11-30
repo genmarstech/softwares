@@ -78,6 +78,7 @@ INSTALLED_APPS = [
     'customers',
     'bots',
     'billing',
+    'releases',
 ]
 
 MIDDLEWARE = [
@@ -159,6 +160,8 @@ REST_FRAMEWORK = {
         'google_auth': '60/hour',
         # M-Pesa prompts an owner can ask for (per account). Each one rings their phone.
         'billing_checkout': '20/hour',
+        # Signed links in release emails (turn update emails off or on).
+        'release_email_prefs': '60/hour',
     },
 }
 
@@ -326,6 +329,10 @@ MPESA_TRANSACTION_TYPE = os.getenv('MPESA_TRANSACTION_TYPE', 'CustomerPayBillOnl
 # Where Safaricom posts results, e.g. https://api.getvelora.co.ke. Empty = worked out
 # from each request, which is right behind the tunnel (BEHIND_PROXY).
 MPESA_CALLBACK_BASE_URL = os.getenv('MPESA_CALLBACK_BASE_URL', '').strip().rstrip('/')
+
+# This API's public address (https://api.getvelora.co.ke), for links that must reach the API
+# itself, like the one-click unsubscribe in release emails. Falls back to the M-Pesa callback base.
+VELORA_API_URL = (os.getenv('VELORA_API_URL', '').strip() or MPESA_CALLBACK_BASE_URL).rstrip('/')
 # The secret part of the callback path. Empty = derived from SECRET_KEY.
 MPESA_CALLBACK_SECRET = os.getenv('MPESA_CALLBACK_SECRET', '').strip()
 MPESA_TIMEOUT = int(os.getenv('MPESA_TIMEOUT', '30'))
@@ -370,5 +377,6 @@ LOGGING = {
         'velora.notifications': {'handlers': ['console'], 'level': 'INFO'},
         'velora.bots': {'handlers': ['console'], 'level': 'INFO'},
         'velora.billing': {'handlers': ['console'], 'level': 'INFO'},
+        'velora.releases': {'handlers': ['console'], 'level': 'INFO'},
     },
 }
