@@ -7,6 +7,9 @@ class OwnerReleaseState(models.Model):
 
     owner = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='release_state')
     seen_version = models.CharField(max_length=20, blank=True, default='')
+    welcomed = models.BooleanField(
+        default=False, help_text='Has seen the welcome tour a new owner gets on their first visit to the workspace.'
+    )
     product_emails = models.BooleanField(
         default=True, help_text='Emails about major Velora updates. Owners can turn these off from the email.'
     )
