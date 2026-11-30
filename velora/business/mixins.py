@@ -9,6 +9,8 @@ tenant can never read or change another tenant's records, even by guessing ids.
 from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.permissions import IsAuthenticated
 
+from billing.permissions import HasWorkspaceAccess
+
 from .models import Business
 
 
@@ -25,7 +27,8 @@ class BusinessScopedMixin:
     (``"business"`` by default, e.g. ``"staff__business"`` for nested models).
     """
 
-    permission_classes = [IsAuthenticated]
+    # Owner pages need a paid-up plan as well as a session (402 otherwise).
+    permission_classes = [IsAuthenticated, HasWorkspaceAccess]
     business_lookup = "business"
     business_param = "business"
     require_business_param = True

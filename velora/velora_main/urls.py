@@ -31,6 +31,7 @@ urlpatterns = [
     path('bk/', include('bookings.urls')),
     path('cu/', include('customers.urls')),
     path('bots/', include('bots.urls')),
+    path('billing/', include('billing.urls')),
 ]
 
 

@@ -7,6 +7,9 @@ from rest_framework import status, viewsets
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 
+from billing.permissions import HasWorkspaceAccess
+from billing.services import check_can_add_business, check_can_add_staff
+
 from .mixins import BusinessScopedMixin
 from .models import Business, Service, BusinessStaff
 from .serializers import BusinessSerializers, ServiceSerializer, BusinessStaffSerializer
@@ -16,7 +19,7 @@ class BusinessViewSets(viewsets.ModelViewSet):
     """The signed-in owner's businesses."""
 
     serializer_class = BusinessSerializers
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasWorkspaceAccess]
 
     def get_queryset(self):
         return (
@@ -58,6 +61,9 @@ class BusinessViewSets(viewsets.ModelViewSet):
 
     def perform_create(self, serializer):
         with transaction.atomic():
+            # Counted under a lock, so two tabs pressing "Create" at once cannot both
+            # slip in under the plan's limit.
+            check_can_add_business(self.request.user)
             business = serializer.save(
                 business_owner=self.request.user,
                 creation_request_id=self._creation_request_id(),
@@ -92,3 +98,8 @@ class BusinessStaffViewSet(BusinessScopedMixin, viewsets.ModelViewSet):
 
     queryset = BusinessStaff.objects.select_related('business').prefetch_related('skills').order_by('-created_at')
     serializer_class = BusinessStaffSerializer
+
+    def perform_create(self, serializer):
+        with transaction.atomic():
+            check_can_add_staff(serializer.validated_data['business'])
+            serializer.save()

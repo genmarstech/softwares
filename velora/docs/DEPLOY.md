@@ -28,7 +28,8 @@ browser ─https─> Cloudflare ─tunnel─> cloudflared (host, systemd) ─> 1
   `./media` stays the development copy) and
   proxies everything else. It sets `X-Forwarded-Proto` and `X-Forwarded-For` (from
   `CF-Connecting-IP`) itself, so Django (`BEHIND_PROXY=1`) can trust them.
-- **scheduler**: `python manage.py run_scheduler`. Runs `process_notifications` every minute and
+- **scheduler**: `python manage.py run_scheduler`. Runs `process_notifications` and `reconcile_mpesa`
+  (M-Pesa payments whose callback never came, docs/PAYMENTS.md) every minute, and
   `send_summary_reports --days 7` once a week (Monday from 07:00 Nairobi). Whether this week's summary
   went out is read from the notifications table, so a restart does not skip or repeat it. This replaces
   the cron entries in the README.
