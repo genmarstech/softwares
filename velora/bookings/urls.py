@@ -31,6 +31,8 @@ urlpatterns = [
     path('public/manage/<uuid:token>/confirm/', views.PublicConfirmView.as_view(), name='public-confirm'),
     path('public/manage/<uuid:token>/preferences/', views.PublicPreferencesView.as_view(),
          name='public-preferences'),
+    # A staff member's own bookings, behind their private link.
+    path('public/team/<uuid:token>/', views.StaffScheduleView.as_view(), name='staff-schedule'),
     path('public/<str:business_id>/', views.PublicBusinessView.as_view(), name='public-business'),
     path('public/<str:business_id>/availability/', views.PublicAvailabilityView.as_view(),
          name='public-availability'),

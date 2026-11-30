@@ -227,6 +227,55 @@ def notify_team(booking, event, message, *, chats=True):
     return created
 
 
+# ---------------------------------------------------------------------------
+# Staff WhatsApp alerts
+# ---------------------------------------------------------------------------
+
+def staff_schedule_link(staff):
+    return f'{settings.FRONTEND_URL}/team/{staff.schedule_token}'
+
+
+def staff_whatsapp_address(staff):
+    """The number a staff member gets their booking alerts on, or ''."""
+    from customers.phones import normalize_phone
+
+    if staff is None or not staff.whatsapp_alerts:
+        return ''
+    phone = normalize_phone(staff.staff_phone)
+    if not phone or not _policy(staff.business).notify_staff:
+        return ''
+    # The owner who also works as staff already gets the business alert on this number.
+    from bots.booking import owner_chat_targets
+    owner_numbers = {address for channel, address, _ in owner_chat_targets(staff.business) if channel == 'whatsapp'}
+    if phone.lstrip('+') in owner_numbers:
+        return ''
+    return phone.lstrip('+')
+
+
+def notify_staff_whatsapp(booking, staff, event, message):
+    """WhatsApp the staff member a booking is for (``message`` is one line).
+
+    Needs their phone on the Team page, their WhatsApp alerts on, and the
+    business's "Team alerts" on. The message ends with their private link,
+    which lists only their own bookings.
+    """
+    address = staff_whatsapp_address(staff)
+    if not address:
+        return None
+    body = (f'Hi {staff.staff_name.split(" ")[0]}, {message}\n'
+            f'Your bookings: {staff_schedule_link(staff)}\n— {booking.business.business_name}')
+    return queue(
+        business=booking.business, booking=booking, event=event, channel='whatsapp', to_address=address,
+        subject=f'{Notification.Event(event).label}: {booking.customer.full_name}', body=body,
+        recipient_type='staff', recipient_name=staff.staff_name,
+    )
+
+
+def _staff_line(booking):
+    """``Jane Doe, Gel nails on Mon 01 Dec 2026 at 10:00`` for a staff message."""
+    return f'{booking.customer.full_name}, {booking.service.service_name} on {_when(booking)}'
+
+
 def _summary(booking):
     staff = f' with {booking.staff.staff_name}' if booking.staff else ''
     return f'{booking.service.service_name}{staff} on {_when(booking)}'
@@ -378,11 +427,21 @@ def booking_created(booking):
     if booking.channel == 'walk_in':
         notify_team(booking, Notification.Event.STAFF_WALK_IN,
                     f'Walk-in added: {booking.customer.full_name} for {_summary(booking)}.')
+        notify_staff_whatsapp(booking, booking.staff, Notification.Event.STAFF_WALK_IN,
+                              f'a walk-in is waiting for you: {_staff_line(booking)}.')
     else:
         notify_team(booking, Notification.Event.STAFF_NEW_BOOKING,
                     f'New booking: {booking.customer.full_name} for {_summary(booking)}.\n\n'
                     f'{_customer_card(booking)}')
+        _staff_new_booking(booking, booking.staff)
     _send_now(booking)
+
+
+def _staff_new_booking(booking, staff):
+    waiting = {'pending': ' It is waiting for confirmation.',
+               'held': ' It is on hold until the deposit is paid.'}.get(booking.status, '')
+    notify_staff_whatsapp(booking, staff, Notification.Event.STAFF_NEW_BOOKING,
+                          f'you have a new booking: {_staff_line(booking)}.{waiting}')
 
 
 def booking_confirmed(booking):
@@ -391,17 +450,28 @@ def booking_confirmed(booking):
     notify_team(booking, Notification.Event.BOOKING_CONFIRMED,
                 f'Booking confirmed: {booking.customer.full_name} for {_summary(booking)}.\n\n'
                 f'{_customer_card(booking)}', chats=False)
+    notify_staff_whatsapp(booking, booking.staff, Notification.Event.STAFF_BOOKING_CHANGED,
+                          f'your booking is confirmed: {_staff_line(booking)}.')
     schedule_reminders(booking)
     _send_now(booking)
 
 
-def booking_rescheduled(booking, previous_start):
+def booking_rescheduled(booking, previous_start, previous_staff=None):
     notify_customer(booking, Notification.Event.BOOKING_RESCHEDULED, 'Booking moved',
                     f'your booking has moved from {_when(booking, previous_start)} to {_when(booking)}: '
                     f'{_summary(booking)}.')
     notify_team(booking, Notification.Event.STAFF_BOOKING_CHANGED,
                 f'{booking.customer.full_name} moved {booking.service.service_name} from '
                 f'{_when(booking, previous_start)} to {_when(booking)}.\n\n{_customer_card(booking)}')
+    if previous_staff is not None and booking.staff_id != previous_staff.pk:
+        notify_staff_whatsapp(booking, previous_staff, Notification.Event.STAFF_BOOKING_CHANGED,
+                              f'{booking.customer.full_name}\'s {booking.service.service_name} on '
+                              f'{_when(booking, previous_start)} has moved to someone else, so it is off your list.')
+        _staff_new_booking(booking, booking.staff)
+    else:
+        notify_staff_whatsapp(booking, booking.staff, Notification.Event.STAFF_BOOKING_CHANGED,
+                              f'{booking.customer.full_name}\'s {booking.service.service_name} has moved from '
+                              f'{_when(booking, previous_start)} to {_when(booking)}.')
     if booking.status != 'held':
         schedule_reminders(booking)
     _send_now(booking)
@@ -426,6 +496,8 @@ def booking_cancelled(booking):
                     f'Declined: {booking.customer.full_name}, {_summary(booking)}. '
                     f'Reason: {booking.cancellation_reason or "none given"}.\n\n{_customer_card(booking)}',
                     chats=False)
+        notify_staff_whatsapp(booking, booking.staff, Notification.Event.STAFF_BOOKING_CHANGED,
+                              f'the booking request was declined, so it is off your list: {_staff_line(booking)}.')
         _send_now(booking)
         return
     fee = f' A late cancellation fee of {booking.cancellation_fee} applies.' if booking.cancellation_fee else ''
@@ -436,6 +508,8 @@ def booking_cancelled(booking):
                 f'Cancelled by {booking.cancelled_by or "unknown"}: {booking.customer.full_name}, '
                 f'{_summary(booking)}. Reason: {booking.cancellation_reason or "none given"}.\n\n'
                 f'{_customer_card(booking)}')
+    notify_staff_whatsapp(booking, booking.staff, Notification.Event.STAFF_BOOKING_CHANGED,
+                          f'this booking was cancelled, so it is off your list: {_staff_line(booking)}.')
     _send_now(booking)
 
 
@@ -447,6 +521,8 @@ def hold_expired(booking):
     notify_team(booking, Notification.Event.HOLD_EXPIRED,
                 f'Hold released: {booking.customer.full_name} did not pay the deposit for {_summary(booking)}, '
                 f'so the slot is free again.\n\n{_customer_card(booking)}', chats=False)
+    notify_staff_whatsapp(booking, booking.staff, Notification.Event.STAFF_BOOKING_CHANGED,
+                          f'the deposit was not paid, so this booking is off your list: {_staff_line(booking)}.')
     _send_now(booking)
 
 

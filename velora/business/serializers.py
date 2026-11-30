@@ -157,11 +157,30 @@ class BusinessStaffSerializer(serializers.ModelSerializer):
             "id_number",
             "skills",
             "is_available",
+            "whatsapp_alerts",
+            "schedule_link",
             "business_category",
             "created_at",
             "updated_at",
         ]
-        read_only_fields = ["id", "business_category", "created_at", "updated_at"]
+        read_only_fields = ["id", "business_category", "schedule_link", "created_at", "updated_at"]
+
+    schedule_link = serializers.SerializerMethodField()
+
+    def get_schedule_link(self, obj):
+        """The staff member's private "my bookings" page. Only owners ever see it."""
+        from django.conf import settings
+        return f"{settings.FRONTEND_URL}/team/{obj.schedule_token}"
+
+    def validate_staff_phone(self, value):
+        from customers.phones import normalize_phone
+        value = (value or "").strip()
+        if not value:
+            return ""
+        phone = normalize_phone(value)
+        if not phone:
+            raise serializers.ValidationError("Enter a phone number with its country code, e.g. +254 712 345 678.")
+        return phone
 
     def validate(self, attrs):
         business = attrs.get("business", getattr(self.instance, "business", None))

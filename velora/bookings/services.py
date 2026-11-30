@@ -585,7 +585,7 @@ def reschedule_booking(booking, *, start, staff=None, actor=None, actor_type=Boo
         booking.business, booking.service, start, staff or booking.staff, exclude_booking_id=booking.pk
     )
 
-    previous_status, previous_start = booking.status, booking.start
+    previous_status, previous_start, previous_staff = booking.status, booking.start, booking.staff
     booking.start, booking.end = start, end
     booking.block_start, booking.block_end = block_start, block_end
     booking.staff = member
@@ -596,7 +596,7 @@ def reschedule_booking(booking, *, start, staff=None, actor=None, actor_type=Boo
     log_event(booking, 'rescheduled', actor_type=actor_type, actor=actor, from_status=previous_status,
               override=override, previous_start=previous_start.isoformat(), new_start=start.isoformat())
 
-    transaction.on_commit(lambda: notify.booking_rescheduled(booking, previous_start))
+    transaction.on_commit(lambda: notify.booking_rescheduled(booking, previous_start, previous_staff))
     return booking
 
 

@@ -107,6 +107,17 @@ in settings):
 | `velora_new_booking` | New booking request at {{1}}: {{2}} booked {{3}} on {{4}}. Confirm or decline below. | Confirm, Decline (in that order) |
 | `velora_booking_update` | Hi {{1}}, an update from {{2}}: {{3}} Reply here if you have any questions. | none |
 
+### Staff alerts
+
+A team member with a phone number on the Team page gets a WhatsApp message when a booking is made
+for them, confirmed, moved, reassigned to someone else, declined or cancelled. Each message ends with
+their private link (`/team/<token>`), which lists only their own bookings (no customer phone numbers
+or emails). It follows the business's "Team alerts" setting and each person's own WhatsApp alerts
+switch, and skips a number that already gets the owner's alerts. Outside the 24-hour window these
+use `velora_booking_update`, so no extra template needs approval (override with
+`WHATSAPP_TEMPLATES['staff_update']` if you add a dedicated one). The owner can reset a person's link
+from the Team page.
+
 Sample values for Meta's review: `Jane`, `Glow Salon`, `Haircut with Amina`, `Mon 01 Dec 2026 at 10:00`.
 Until they are approved, messages outside the 24-hour window fail and show as failed in the
 dashboard's notification log; everything inside the window works without them.
