@@ -445,3 +445,16 @@ class TrialTests(BillingTestCase):
         sub = Subscription.objects.get(owner=self.owner)
         self.assertEqual(sub.state(), 'active')
         self.assertEqual(sub.paid_until, trial_until + timedelta(days=30))
+
+
+class ComplimentaryTests(BillingTestCase):
+    def test_owners_from_before_the_paywall_are_marked_until_they_pay(self):
+        self.subscribe(plan='basic', days=14)  # what migration 0002 gives them
+        self.assertTrue(self.client.get('/billing/subscription/').data['complimentary'])
+        self.pay('basic')
+        self.callback(success_callback('ws_CO_1', 400))
+        self.assertFalse(self.client.get('/billing/subscription/').data['complimentary'])
+
+    def test_trial_is_not_complimentary(self):
+        self.client.post('/billing/trial/', {'plan': 'basic'}, format='json')
+        self.assertFalse(self.client.get('/billing/subscription/').data['complimentary'])
