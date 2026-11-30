@@ -35,7 +35,7 @@ class ConsoleProvider:
         )
         return f'console-{uuid.uuid4().hex[:12]}'
 
-    def send_email(self, *, to, subject, text, html, from_name='', reply_to='', idempotency_key=''):
+    def send_email(self, *, to, subject, text, html, from_name='', reply_to='', idempotency_key='', headers=None):
         logger.info('[EMAIL] to %s: %s\n%s', to, subject, text)
         return f'console-{uuid.uuid4().hex[:12]}'
 
@@ -88,8 +88,8 @@ class ResendProvider:
     def send(self, notification):
         return self._post(self.payload(notification), f'velora-notification-{notification.pk}')
 
-    def send_email(self, *, to, subject, text, html, from_name='', reply_to='', idempotency_key=''):
-        """Send one email that is not in the notification log (password resets)."""
+    def send_email(self, *, to, subject, text, html, from_name='', reply_to='', idempotency_key='', headers=None):
+        """Send one email that is not in the notification log (password resets, release announcements)."""
         if '<' in self.from_email:
             sender = self.from_email
         else:
@@ -98,6 +98,8 @@ class ResendProvider:
         data = {'from': sender, 'to': [to], 'subject': subject, 'text': text, 'html': html}
         if reply_to:
             data['reply_to'] = reply_to
+        if headers:
+            data['headers'] = dict(headers)
         return self._post(data, idempotency_key or f'velora-email-{uuid.uuid4().hex}')
 
     def _post(self, data, idempotency_key):

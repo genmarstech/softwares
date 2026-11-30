@@ -18,6 +18,8 @@ Run the tests with `USE_SQLITE=1 python manage.py test`.
 
 Production runs in Docker behind Cloudflare Tunnel: see [docs/DEPLOY.md](docs/DEPLOY.md).
 
+Versions and release notes: [CHANGELOG.md](CHANGELOG.md) and [docs/RELEASES.md](docs/RELEASES.md).
+
 ### Background jobs
 
 In the containers, the `scheduler` service (`python manage.py run_scheduler`) runs both of these.
@@ -36,6 +38,7 @@ Without Docker, schedule them yourself (cron or a systemd timer):
 | `bn/` | `business` | `business/`, `services/`, `staff/` |
 | `bk/` | `bookings` | Scheduling, bookings, customers, notifications log, analytics, public booking API |
 | `cu/` | `customers` | Customer accounts on booking links: `session/`, `register/`, `login/`, `logout/`, `join/`, `bookings/` |
+| `releases/` | `releases` | Versions and release notes: `` (public list), `whats-new/` (owner, GET unseen / POST seen), `email-preferences/<token>/`. See [docs/RELEASES.md](docs/RELEASES.md) |
 | `bots/` | `bots` | Telegram and WhatsApp bots: `telegram/webhook/`, `whatsapp/webhook/` (Meta Callback URL), `settings/?business=` (dashboard Channels page). Setup: [docs/BOTS.md](docs/BOTS.md) |
 
 ### CSRF
