@@ -33,7 +33,7 @@ from customers.phones import normalize_phone
 
 from . import mpesa
 from .models import FirstMonthOffer, MpesaCallback, MpesaPayment, Subscription
-from .plans import PERIOD_DAYS, PLANS, get_plan
+from .plans import PERIOD_DAYS, PLANS, TRIAL_DAYS, get_plan
 
 logger = logging.getLogger('velora.billing')
 
@@ -221,10 +221,40 @@ def billing_summary(owner):
         'has_access': has_workspace_access(owner),
         'plan': plan.as_dict() if plan else None,
         'paid_until': sub.paid_until if sub else None,
+        'trial_until': sub.trial_until if sub else None,
+        'trial_available': trial_available(owner, sub),
+        'trial_days': TRIAL_DAYS,
         'offer_available': not has_paid_before(owner) and not offer_used(owner),
         'businesses': Business.objects.filter(business_owner=owner).count(),
         'phone': mpesa_phone(owner.phone_number),
     }
+
+
+# ---------------------------------------------------------------------------
+# Skipping payment at onboarding
+# ---------------------------------------------------------------------------
+
+def trial_available(owner, sub=None):
+    sub = sub if sub is not None else subscription_for(owner)
+    if sub and (sub.trial_until or sub.paid_until):
+        return False
+    return not has_paid_before(owner)
+
+
+def start_trial(owner, plan_code):
+    """"Skip for now": the chosen plan, free for TRIAL_DAYS, once per owner."""
+    plan = get_plan(plan_code)
+    if plan is None:
+        raise BillingError('Choose Basic, Standard or Premium.', 'invalid_plan')
+    with transaction.atomic():
+        sub, _ = Subscription.objects.select_for_update().get_or_create(owner=owner, defaults={'plan': plan.code})
+        if not trial_available(owner, sub):
+            raise BillingError('Your free days have already been used. Pay to open your workspace.',
+                               'trial_used', status_code=409)
+        sub.plan = plan.code
+        sub.trial_until = timezone.now() + timedelta(days=TRIAL_DAYS)
+        sub.save(update_fields=['plan', 'trial_until', 'updated_at'])
+    return sub
 
 
 # ---------------------------------------------------------------------------
@@ -346,7 +376,11 @@ def _apply(payment):
     sub, _ = Subscription.objects.select_for_update().get_or_create(
         owner_id=payment.owner_id, defaults={'plan': plan.code})
     period = timedelta(days=PERIOD_DAYS)
-    if sub.paid_until and sub.paid_until > now:
+    if not sub.paid_until and sub.trial_until and sub.trial_until > now:
+        # Paying during the free days: the paid month starts when they end, so
+        # paying early never costs the owner their trial.
+        sub.paid_until = sub.trial_until + period
+    elif sub.paid_until and sub.paid_until > now:
         if sub.plan == plan.code:
             sub.paid_until = sub.paid_until + period
         else:

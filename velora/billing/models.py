@@ -17,6 +17,7 @@ class Subscription(models.Model):
 
     class State:
         UNPAID = 'unpaid'
+        TRIAL = 'trial'
         ACTIVE = 'active'
         GRACE = 'grace'
         EXPIRED = 'expired'
@@ -24,6 +25,9 @@ class Subscription(models.Model):
     owner = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='subscription')
     plan = models.CharField(max_length=20, choices=PLAN_CHOICES)
     paid_until = models.DateTimeField(null=True, blank=True)
+    # Set when the owner chose "Skip for now" at onboarding. Never cleared, so the
+    # free days are had once.
+    trial_until = models.DateTimeField(null=True, blank=True)
     first_month_offer_used = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -34,16 +38,18 @@ class Subscription(models.Model):
 
     def state(self, now=None):
         now = now or timezone.now()
-        if self.paid_until is None:
-            return self.State.UNPAID
-        if now < self.paid_until:
+        if self.paid_until and now < self.paid_until:
             return self.State.ACTIVE
+        if self.trial_until and now < self.trial_until:
+            return self.State.TRIAL
+        if self.paid_until is None:
+            return self.State.EXPIRED if self.trial_until else self.State.UNPAID
         if now < self.paid_until + timedelta(days=GRACE_DAYS):
             return self.State.GRACE
         return self.State.EXPIRED
 
     def has_access(self, now=None):
-        return self.state(now) in (self.State.ACTIVE, self.State.GRACE)
+        return self.state(now) in (self.State.ACTIVE, self.State.TRIAL, self.State.GRACE)
 
     def __str__(self):
         return f'{self.owner} on {self.plan}'

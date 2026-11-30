@@ -17,6 +17,10 @@ PERIOD_DAYS = 30
 # After a period ends the workspace keeps working this long, so a renewal that is a day
 # late does not lock a salon out of its own bookings mid-morning.
 GRACE_DAYS = 3
+# An owner may skip paying during onboarding once. Their chosen plan then runs free
+# for this long (its limits apply), with a reminder in the workspace to pay. When it
+# runs out the workspace closes like an unpaid plan does.
+TRIAL_DAYS = 7
 
 
 @dataclass(frozen=True)

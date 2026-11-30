@@ -27,6 +27,14 @@ Standard and Premium limits are the doc's suggestions.
 - Going over a limit answers `403 plan_limit` with a sentence that names the next plan up. The
   count is taken under a lock, so two tabs cannot both slip under it.
 
+### Skipping payment at onboarding
+
+An owner still chooses a plan, but may press "Skip for now" instead of paying
+(`POST /billing/trial/`). The plan then runs free for 7 days (`TRIAL_DAYS`), once per owner,
+with its limits. The workspace shows a reminder and a Plan & billing page to pay from;
+paying during the free days starts the paid month when they end, so nothing is lost. When the
+days run out without a payment, the workspace closes (402) like an unpaid plan.
+
 ### First-month offer
 
 Standard and Premium cost KES 350 for the first month, once per owner. It is remembered in

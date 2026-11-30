@@ -408,3 +408,40 @@ class DarajaClientTests(TestCase):
             (500, {'errorCode': '500.001.1001', 'errorMessage': 'The transaction is being processed'}),
         ]):
             self.assertIsNone(mpesa.stk_query('ws_CO_1'))
+
+
+class TrialTests(BillingTestCase):
+    def test_skip_opens_the_workspace_for_seven_days_once(self):
+        response = self.client.post('/billing/trial/', {'plan': 'standard'}, format='json')
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.data['state'], 'trial')
+        self.assertFalse(response.data['trial_available'])
+        self.assertTrue(response.data['offer_available'])
+        self.assertEqual(self.client.get('/bn/business/').status_code, 200)
+        again = self.client.post('/billing/trial/', {'plan': 'premium'}, format='json')
+        self.assertEqual(again.status_code, 409)
+        self.assertEqual(again.data['code'], 'trial_used')
+
+    def test_trial_keeps_the_plan_limits(self):
+        self.client.post('/billing/trial/', {'plan': 'basic'}, format='json')
+        self.make_business('One')
+        self.make_business('Two')
+        response = self.client.post('/bn/business/', {
+            'business_name': 'Three', 'business_description': 'Hair', 'business_category': 'SC',
+            'whatsapp_number': '0712345678', 'business_email': 'a@example.com'}, format='json')
+        self.assertEqual(response.status_code, 403)
+
+    def test_workspace_closes_when_the_trial_ends(self):
+        self.client.post('/billing/trial/', {'plan': 'basic'}, format='json')
+        Subscription.objects.filter(owner=self.owner).update(trial_until=timezone.now() - timedelta(minutes=1))
+        self.assertEqual(self.client.get('/bn/business/').status_code, 402)
+        self.assertEqual(self.client.get('/billing/subscription/').data['state'], 'expired')
+
+    def test_paying_during_the_trial_keeps_the_free_days(self):
+        self.client.post('/billing/trial/', {'plan': 'standard'}, format='json')
+        trial_until = Subscription.objects.get(owner=self.owner).trial_until
+        self.pay('standard', expected_amount=350)
+        self.callback(success_callback('ws_CO_1', 350))
+        sub = Subscription.objects.get(owner=self.owner)
+        self.assertEqual(sub.state(), 'active')
+        self.assertEqual(sub.paid_until, trial_until + timedelta(days=30))

@@ -63,6 +63,19 @@ class QuoteView(APIView):
                          'regular_price': plan.price})
 
 
+class TrialView(APIView):
+    """POST {plan}: skip paying for now. The plan runs free for a few days, once."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        try:
+            services.start_trial(request.user, request.data.get('plan') or '')
+        except services.BillingError as exc:
+            return _error(exc)
+        return Response(services.billing_summary(request.user), status=status.HTTP_201_CREATED)
+
+
 class CheckoutView(APIView):
     """POST {plan, phone, request_id, expected_amount?}: send the M-Pesa prompt.
 
