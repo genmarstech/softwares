@@ -23,8 +23,10 @@ class ReleasesView(APIView):
 
 
 class WhatsNewView(APIView):
-    """GET: announced releases this owner has not seen yet (newest first).
-    POST {version}: the owner has read the notes up to that version."""
+    """GET: announced releases this owner has not seen yet (newest first), and whether the
+    welcome tour is still due (the workspace shows the tour instead of the notes when it is).
+    POST {version}: the owner has read the notes up to that version.
+    POST {welcomed: true}: the owner has finished or closed the welcome tour."""
 
     permission_classes = [IsAuthenticated]
 
@@ -32,10 +34,14 @@ class WhatsNewView(APIView):
         unseen = services.whats_new(request.user)
         return Response({
             'version': catalog.VERSION,
+            'welcome': services.needs_welcome(request.user),
             'releases': [r.as_dict() for r in unseen],
         })
 
     def post(self, request):
+        if request.data.get('welcomed') is True:
+            state = services.mark_welcomed(request.user)
+            return Response({'seen_version': state.seen_version, 'welcomed': state.welcomed})
         version = str(request.data.get('version') or '')
         state = services.mark_seen(request.user, version)
         if state is None:

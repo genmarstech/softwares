@@ -88,6 +88,20 @@ class WhatsNewApiTests(TestCase):
     def test_needs_sign_in(self):
         self.assertEqual(APIClient().get('/releases/whats-new/').status_code, 403)
 
+    def test_new_owner_gets_the_welcome_tour_once(self):
+        joined(self.owner, 2026, 12, 5)
+        self.assertIs(self.client.get('/releases/whats-new/').data['welcome'], True)
+
+        res = self.client.post('/releases/whats-new/', {'welcomed': True}, format='json')
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.data['seen_version'], catalog.VERSION)
+        self.assertIs(self.client.get('/releases/whats-new/').data['welcome'], False)
+
+    def test_the_tour_counts_as_reading_the_release_notes(self):
+        joined(self.owner, 2026, 11, 27)
+        services.mark_welcomed(self.owner)
+        self.assertEqual(self.client.get('/releases/whats-new/').data['releases'], [])
+
 
 class EmailPreferencesTests(TestCase):
     def setUp(self):

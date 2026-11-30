@@ -39,6 +39,19 @@ def whats_new(owner):
     return [r for r in catalog.newer_than(state.seen_version) if r.announce]
 
 
+def needs_welcome(owner):
+    """A new owner gets the welcome tour once, in place of release notes."""
+    return not state_for(owner).welcomed
+
+
+def mark_welcomed(owner):
+    """The tour covers everything Velora does today, so the release notes up to now count as read."""
+    state = state_for(owner)
+    state.welcomed = True
+    state.save(update_fields=['welcomed', 'updated_at'])
+    return mark_seen(owner, catalog.VERSION)
+
+
 def mark_seen(owner, version):
     """Record that the owner has read the notes up to ``version``. Never moves backwards."""
     release = catalog.get_release(version)

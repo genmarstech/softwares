@@ -14,6 +14,10 @@ Velora has one product version, `MAJOR.MINOR.PATCH`, counted from what business 
   /whats-new page and the email all read from here. Write notes for owners, in plain words.
 - `CHANGELOG.md`: the same versions, for the team. A test fails if the two disagree.
 - Frontend `velora-software/package.json` `"version"`: shown in the workspace sidebar and the site footer.
+- Frontend `src/components/WelcomeTour.tsx`: the tour a new owner gets once, on their first visit to the
+  workspace, instead of release notes (`welcomed` on `OwnerReleaseState`; finishing it marks every
+  release up to now as read). When a major release adds something an owner would want on day one,
+  add a step there too.
 
 ## Cutting a release
 
