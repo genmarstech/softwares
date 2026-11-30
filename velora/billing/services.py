@@ -225,6 +225,10 @@ def billing_summary(owner):
         'trial_available': trial_available(owner, sub),
         'trial_days': TRIAL_DAYS,
         'offer_available': not has_paid_before(owner) and not offer_used(owner),
+        # Owners who had a business before the paywall were given free days on a plan
+        # picked for them (migration 0002). They have not chosen a tier or paid, and
+        # the workspace keeps telling them so until they do.
+        'complimentary': bool(sub and sub.paid_until and not sub.trial_until and not has_paid_before(owner)),
         'businesses': Business.objects.filter(business_owner=owner).count(),
         'phone': mpesa_phone(owner.phone_number),
     }
