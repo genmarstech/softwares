@@ -77,6 +77,7 @@ INSTALLED_APPS = [
     'notifications',
     'customers',
     'bots',
+    'billing',
 ]
 
 MIDDLEWARE = [
@@ -156,6 +157,8 @@ REST_FRAMEWORK = {
         'password_reset_confirm': '30/hour',
         # Sign in with Google: each attempt is one start and one callback (per IP).
         'google_auth': '60/hour',
+        # M-Pesa prompts an owner can ask for (per account). Each one rings their phone.
+        'billing_checkout': '20/hour',
     },
 }
 
@@ -304,6 +307,29 @@ GOOGLE_CLIENT_ID = os.getenv('GOOGLE_CLIENT_ID', '').strip()
 GOOGLE_CLIENT_SECRET = os.getenv('GOOGLE_CLIENT_SECRET', '').strip()
 GOOGLE_REDIRECT_URI = os.getenv('GOOGLE_REDIRECT_URI', '').strip()
 
+# Plans and M-Pesa (app ``billing``, docs/PAYMENTS.md).
+# Owners pick a plan and pay by M-Pesa before the workspace opens. Off under
+# `manage.py test`, so tests of other apps need no subscription; billing's own tests
+# turn it back on.
+VELORA_PAYWALL_ENABLED = env_bool('VELORA_PAYWALL', 'test' not in sys.argv[1:2])
+# Daraja (developer.safaricom.co.ke). https://sandbox.safaricom.co.ke for testing,
+# https://api.safaricom.co.ke for real money.
+MPESA_BASE_URL = os.getenv('MPESA_BASE_URL', 'https://sandbox.safaricom.co.ke').strip().rstrip('/')
+MPESA_CONSUMER_KEY = os.getenv('MPESA_CONSUMER_KEY', '').strip()
+MPESA_CONSUMER_SECRET = os.getenv('MPESA_CONSUMER_SECRET', '').strip()
+MPESA_PASSKEY = (os.getenv('MPESA_CONSUMER_PASSKEY') or os.getenv('MPESA_PASSKEY') or '').strip()
+# PayBill: the paybill number. Buy Goods: the store (head office) number, with the
+# till in MPESA_TILL_NUMBER.
+MPESA_SHORT_CODE = os.getenv('MPESA_SHORT_CODE', '').strip()
+MPESA_TILL_NUMBER = os.getenv('MPESA_TILL_NUMBER', '').strip()
+MPESA_TRANSACTION_TYPE = os.getenv('MPESA_TRANSACTION_TYPE', 'CustomerPayBillOnline').strip()
+# Where Safaricom posts results, e.g. https://api.getvelora.co.ke. Empty = worked out
+# from each request, which is right behind the tunnel (BEHIND_PROXY).
+MPESA_CALLBACK_BASE_URL = os.getenv('MPESA_CALLBACK_BASE_URL', '').strip().rstrip('/')
+# The secret part of the callback path. Empty = derived from SECRET_KEY.
+MPESA_CALLBACK_SECRET = os.getenv('MPESA_CALLBACK_SECRET', '').strip()
+MPESA_TIMEOUT = int(os.getenv('MPESA_TIMEOUT', '30'))
+
 # Booking confirmations, cancellations etc. are sent on a background thread after the
 # booking is saved, so a slow provider never holds up an API request (see
 # notifications/services.py:_send_now). Off under `manage.py test`, which checks the
@@ -343,5 +369,6 @@ LOGGING = {
     'loggers': {
         'velora.notifications': {'handlers': ['console'], 'level': 'INFO'},
         'velora.bots': {'handlers': ['console'], 'level': 'INFO'},
+        'velora.billing': {'handlers': ['console'], 'level': 'INFO'},
     },
 }

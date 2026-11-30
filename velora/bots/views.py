@@ -18,6 +18,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from billing.permissions import HasWorkspaceAccess
 from bookings.models import Booking
 from business.mixins import owned_businesses
 
@@ -95,7 +96,7 @@ class ChannelSettingsSerializer(serializers.Serializer):
 class ChannelSettingsView(APIView):
     """GET/PATCH bots/settings/?business=<id>: bots on or off, links and numbers."""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasWorkspaceAccess]
 
     def business(self, request):
         raw = request.query_params.get('business') or request.data.get('business')

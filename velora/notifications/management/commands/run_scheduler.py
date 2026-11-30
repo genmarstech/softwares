@@ -40,7 +40,8 @@ def summary_due(now=None):
 
 class Command(BaseCommand):
     help = ('Run the background jobs in one long-lived process: process_notifications every '
-            'minute and send_summary_reports weekly. This is what the "scheduler" container runs.')
+            'minute, reconcile_mpesa every minute and send_summary_reports weekly. This is what the '
+            '"scheduler" container runs.')
 
     def add_arguments(self, parser):
         parser.add_argument('--interval', type=int, default=60, help='Seconds between runs (default 60)')
@@ -66,6 +67,13 @@ class Command(BaseCommand):
                     call_command('send_summary_reports', days=7, stdout=self.stdout)
             except Exception as exc:  # noqa: BLE001
                 self.stderr.write(f'Scheduler run failed: {exc!r}')
+            # Separate, so a notifications failure never leaves a paid owner locked out.
+            # Settles M-Pesa payments whose callback never arrived (tunnel down, a
+            # Cloudflare challenge) by asking Safaricom directly.
+            try:
+                call_command('reconcile_mpesa', stdout=self.stdout)
+            except Exception as exc:  # noqa: BLE001
+                self.stderr.write(f'M-Pesa reconcile failed: {exc!r}')
             for _ in range(interval):
                 if stopping:
                     break
