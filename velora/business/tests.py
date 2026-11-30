@@ -38,6 +38,12 @@ import io
 import shutil
 import tempfile
 import uuid
+from io import StringIO
+from pathlib import Path
+
+from django.contrib.auth.models import Permission
+from django.contrib.contenttypes.models import ContentType
+from django.core.management import call_command
 
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -122,3 +128,40 @@ class CreateBusinessTests(TestCase):
         with Image.open(business.business_logo.path) as stored:
             self.assertEqual(stored.mode, 'RGBA')
             self.assertLessEqual(max(stored.size), 512)
+
+
+class ResetVeloraTests(TestCase):
+    def setUp(self):
+        self.media = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.media, True)
+        owner = get_user_model().objects.create_user('owner@example.com', 'pass-12345', full_name='Owner')
+        Business.objects.create(
+            business_owner=owner, business_name='Glow Salon', business_description='',
+            whatsapp_number='+254700000000', business_email='b@example.com',
+        )
+        (Path(self.media) / 'logos').mkdir()
+        (Path(self.media) / 'logos' / 'glow.png').write_bytes(b'png')
+
+    def run_reset(self, *args):
+        with self.settings(MEDIA_ROOT=self.media):
+            call_command('reset_velora', *args, stdout=StringIO())
+
+    def test_dry_run_deletes_nothing(self):
+        self.run_reset()
+        self.assertEqual(get_user_model().objects.count(), 1)
+        self.assertEqual(Business.objects.count(), 1)
+        self.assertTrue((Path(self.media) / 'logos' / 'glow.png').exists())
+
+    def test_yes_empties_data_and_media_but_keeps_what_the_code_needs(self):
+        permissions = Permission.objects.count()
+        self.run_reset('--yes')
+        self.assertEqual(get_user_model().objects.count(), 0)
+        self.assertEqual(Business.objects.count(), 0)
+        self.assertEqual(list(Path(self.media).iterdir()), [])
+        self.assertEqual(Permission.objects.count(), permissions)
+        self.assertTrue(ContentType.objects.exists())
+
+    def test_keep_media_leaves_logos(self):
+        self.run_reset('--yes', '--keep-media')
+        self.assertEqual(Business.objects.count(), 0)
+        self.assertTrue((Path(self.media) / 'logos' / 'glow.png').exists())

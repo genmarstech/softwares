@@ -93,6 +93,23 @@ docker compose up -d
 
 Try a restore once before you need one.
 
+## Starting again from empty
+
+`reset_velora` deletes every account, business, booking, payment and logo, and keeps the schema.
+Plans and release notes live in code, so nothing needs seeding afterwards. Back up first; the
+`before-reset_` names keep these files out of the 14-day clean-up:
+
+```bash
+stamp=$(date +%F_%H%M)
+docker exec velora_prod_db sh -c 'pg_dump -U "$DB_USER" -d "$DB_NAME" -Fc' > backups/before-reset_$stamp.dump
+docker compose exec -T api tar -czf - -C /app/media . > backups/before-reset_media_$stamp.tar.gz
+docker compose exec api python manage.py reset_velora          # dry run: shows what would go
+docker compose exec api python manage.py reset_velora --yes    # deletes it
+```
+
+Restoring one of those dumps works like any other (above). Anyone signed in when it runs is signed
+out, because their account no longer exists. No admin login survives; `createsuperuser` makes one.
+
 ## Cloudflare
 
 The computer already runs a locally managed tunnel (`/etc/cloudflared/config.yml`, tunnel
