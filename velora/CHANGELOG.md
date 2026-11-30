@@ -10,6 +10,13 @@ Velora follows [semantic versioning](https://semver.org), counted from what busi
 The notes the app shows live in [`releases/catalog.py`](releases/catalog.py). Keep this file in
 step with it (a test checks the versions match). How to cut a release: [docs/RELEASES.md](docs/RELEASES.md).
 
+## 3.0.0 · 2026-11-30 · Your team gets their own bookings
+
+- Customers can choose and rebook their favourite team member.
+- Team members with a WhatsApp number get a message when a booking is made for them, moved, reassigned or cancelled.
+- Each team member has a private link showing only their own appointments (set up on the Team page).
+- Owners and managers still see and manage every booking.
+
 ## 2.0.0 · 2026-11-30 · Plans, M-Pesa payments and helpful tips
 
 - Plans: Basic, Standard and Premium, with a public Pricing page and a plan step before the workspace opens.

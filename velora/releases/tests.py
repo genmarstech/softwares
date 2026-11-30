@@ -32,6 +32,7 @@ class CatalogTests(TestCase):
         self.assertEqual(catalog.VERSION, catalog.RELEASES[0].version)
 
     def test_kind_follows_the_version(self):
+        self.assertEqual(catalog.get_release('3.0.0').kind, catalog.MAJOR)
         self.assertEqual(catalog.get_release('2.0.0').kind, catalog.MAJOR)
         self.assertEqual(catalog.get_release('1.1.0').kind, catalog.MINOR)
         self.assertIsNone(catalog.get_release('nonsense'))
@@ -59,9 +60,9 @@ class WhatsNewApiTests(TestCase):
     def test_existing_owner_sees_the_major_release_once(self):
         joined(self.owner, 2026, 11, 27)
         res = self.client.get('/releases/whats-new/')
-        self.assertEqual([r['version'] for r in res.data['releases']], ['2.0.0'])
+        self.assertEqual([r['version'] for r in res.data['releases']], ['3.0.0', '2.0.0'])
 
-        res = self.client.post('/releases/whats-new/', {'version': '2.0.0'}, format='json')
+        res = self.client.post('/releases/whats-new/', {'version': '3.0.0'}, format='json')
         self.assertEqual(res.status_code, 200)
         self.assertEqual(self.client.get('/releases/whats-new/').data['releases'], [])
 
@@ -76,9 +77,9 @@ class WhatsNewApiTests(TestCase):
         self.assertEqual(self.client.get('/releases/whats-new/').data['releases'], [])
 
     def test_seen_never_moves_backwards(self):
-        services.mark_seen(self.owner, '2.0.0')
+        services.mark_seen(self.owner, '3.0.0')
         self.client.post('/releases/whats-new/', {'version': '1.0.0'}, format='json')
-        self.assertEqual(OwnerReleaseState.objects.get(owner=self.owner).seen_version, '2.0.0')
+        self.assertEqual(OwnerReleaseState.objects.get(owner=self.owner).seen_version, '3.0.0')
 
     def test_unknown_version_is_refused(self):
         res = self.client.post('/releases/whats-new/', {'version': '9.9.9'}, format='json')
@@ -141,7 +142,7 @@ class AnnounceCommandTests(TestCase):
         self.assertEqual(send.call_count, 1)
         kwargs = send.call_args.kwargs
         self.assertEqual(kwargs['to'], 'a@example.com')
-        self.assertIn('2.0.0', kwargs['subject'])
+        self.assertIn('3.0.0', kwargs['subject'])
         self.assertIn('Hi Akinyi', kwargs['html'])
         self.assertIn('https://getvelora.co.ke/email-preferences?token=', kwargs['text'])
         self.assertTrue(kwargs['headers']['List-Unsubscribe'].startswith('<https://api.getvelora.co.ke/releases/'))

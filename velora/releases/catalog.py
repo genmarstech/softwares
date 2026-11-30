@@ -80,6 +80,39 @@ def parse(version):
 # Newest first.
 RELEASES = (
     Release(
+        version='3.0.0',
+        date=date(2026, 11, 30),
+        title='Your team gets their own bookings',
+        summary='Customers can pick their favourite stylist or makeup artist and rebook them in one tap. '
+                'Each team member now gets a WhatsApp message when a booking is made for them, moved, '
+                'reassigned or cancelled, and has a private link that shows only their own appointments. '
+                'Owners still see and manage every booking.',
+        highlights=(
+            Highlight(
+                'Rebook your favourite',
+                'Customers can choose the person they love, like their favourite makeup artist, '
+                'and book them again every time in one tap.',
+                page='bookings', action='See your bookings',
+            ),
+            Highlight(
+                'WhatsApp alerts for your team',
+                'Add a team member’s WhatsApp number and they hear straight away when a booking is made '
+                'for them, moved, reassigned or cancelled.',
+                page='team', action='Add WhatsApp numbers',
+            ),
+            Highlight(
+                'Each person sees their own day',
+                'Every team member gets a private link that shows only their own appointments. '
+                'Set it up on the Team page.',
+                page='team', action='Open Team',
+            ),
+            Highlight(
+                'You still see everything',
+                'Owners and managers keep the full picture: every booking, every team member, as before.',
+            ),
+        ),
+    ),
+    Release(
         version='2.0.0',
         date=date(2026, 11, 30),
         title='Plans, M-Pesa payments and helpful tips',
