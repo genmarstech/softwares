@@ -756,6 +756,7 @@ class StaffScheduleView(PublicAPIView):
             'business_name': business.business_name,
             'business_slug': business.slug,
             'business_logo': logo,
+            'business_category': business.business_category,
             'timezone': policy.timezone,
             'today': today.isoformat(),
             'whatsapp_alerts': bool(member.whatsapp_alerts and member.staff_phone and policy.notify_staff),
