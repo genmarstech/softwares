@@ -1,3 +1,5 @@
+import uuid
+
 from django.db import models
 from django.conf import settings
 from django.db.models import UniqueConstraint
@@ -123,6 +125,14 @@ class BusinessStaff(models.Model):
     )
 
     is_available = models.BooleanField(default=True)
+
+    # WhatsApp messages to staff_phone when a booking is made for them, moved,
+    # reassigned or cancelled. Follows the business's "Team alerts" setting too.
+    whatsapp_alerts = models.BooleanField(default=True)
+
+    # Private link (/team/<token>) that shows this staff member only their own
+    # bookings. The owner can reset it from the Team page if it gets passed on.
+    schedule_token = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)

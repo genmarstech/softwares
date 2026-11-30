@@ -32,6 +32,8 @@ def buttons_for(notification):
     """Buttons that go under a notification in chat."""
     booking = notification.booking
     business = notification.business
+    if notification.recipient_type == 'staff':
+        return []  # staff alerts link to their own bookings page; only the owner confirms
     if notification.recipient_type != 'customer':
         if (booking is not None and notification.event == 'staff_new_booking'
                 and booking.status in ('pending', 'held')):
@@ -94,6 +96,14 @@ def _message_only(notification):
     return first[:1].upper() + first[1:]
 
 
+def _staff_message(notification):
+    """A staff alert's message and link as one line (the sign-off is the template's)."""
+    lines = [line for line in notification.body.split('\n') if line and not line.startswith('— ')]
+    if lines:
+        lines[0] = _message_only(notification)
+    return ' '.join(lines)
+
+
 def template_payload(notification):
     templates = {**DEFAULT_TEMPLATES, **getattr(settings, 'WHATSAPP_TEMPLATES', {})}
     language = getattr(settings, 'WHATSAPP_TEMPLATE_LANGUAGE', 'en')
@@ -101,7 +111,12 @@ def template_payload(notification):
     first = (notification.recipient_name or 'there').split(' ')[0]
     event = notification.event
     buttons = []
-    if event == 'reminder' and booking is not None:
+    if notification.recipient_type == 'staff':
+        # Staff alerts use the general update template, so no new template needs approval:
+        # "Hi Amina, an update from Glow Salon: You have a new booking: ... Your bookings: <link>"
+        name = templates.get('staff_update', templates['default'])
+        params = [first, business.business_name, _staff_message(notification)]
+    elif event == 'reminder' and booking is not None:
         name = templates['reminder']
         params = [first, business.business_name, _service(booking), _when(booking)]
         buttons = [f'mine:{business.slug}']
@@ -119,7 +134,9 @@ def template_payload(notification):
     else:
         name = templates['default']
         params = [first, business.business_name, _message_only(notification)]
-    components = [{'type': 'body', 'parameters': [{'type': 'text', 'text': _param(p)} for p in params]}]
+    components = [{'type': 'body', 'parameters': [
+        {'type': 'text', 'text': _param(p, 900 if notification.recipient_type == 'staff' else 200)} for p in params
+    ]}]
     for index, payload in enumerate(buttons):
         components.append({'type': 'button', 'sub_type': 'quick_reply', 'index': str(index),
                            'parameters': [{'type': 'payload', 'payload': payload}]})

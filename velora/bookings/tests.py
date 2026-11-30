@@ -908,3 +908,136 @@ class BookingReadinessTests(VeloraTestCase):
         self.login()
         response = self.client.post(f'/bk/working-hours/confirm/?business={self.business.id}')
         self.assertEqual(response.status_code, 400)
+
+
+class StaffWhatsAppTests(VeloraTestCase):
+    """Staff with a WhatsApp number hear about bookings made for them, and see only their own."""
+
+    def setUp(self):
+        super().setUp()
+        self.staff.staff_phone = '+254722000111'
+        self.staff.save()
+        self.bob = BusinessStaff.objects.create(
+            business=self.business, staff_name='Bob Otieno', staff_email='bob@example.com', id_number='5678',
+            staff_phone='0733000222',
+        )
+
+    def staff_msgs(self, booking, member=None):
+        qs = Notification.objects.filter(booking=booking, channel='whatsapp', recipient_type='staff')
+        if member is not None:
+            qs = qs.filter(to_address=member.staff_phone.lstrip('+') if member.staff_phone.startswith('+')
+                           else '254733000222')
+        return qs
+
+    def test_new_booking_alerts_the_assigned_staff_member_with_their_link(self):
+        booking = self.book(at(self.monday, 10))
+        msgs = self.staff_msgs(booking)
+        self.assertEqual(list(msgs.values_list('to_address', flat=True)), ['254722000111'])
+        msg = msgs.get()
+        self.assertEqual(msg.event, 'staff_new_booking')
+        self.assertIn('you have a new booking: Jane Doe, Haircut', msg.body)
+        self.assertIn('waiting for confirmation', msg.body)
+        self.assertIn(f'/team/{self.staff.schedule_token}', msg.body)
+        self.assertEqual(msg.status, 'sent')
+
+    def test_no_alert_without_phone_when_turned_off_or_team_alerts_off(self):
+        self.staff.whatsapp_alerts = False
+        self.staff.save()
+        self.assertFalse(self.staff_msgs(self.book(at(self.monday, 9))).exists())
+        self.staff.whatsapp_alerts = True
+        self.staff.save()
+        self.policy.notify_staff = False
+        self.policy.save()
+        self.assertFalse(self.staff_msgs(self.book(at(self.monday, 11))).exists())
+        self.policy.notify_staff = True
+        self.policy.save()
+        self.staff.staff_phone = ''
+        self.staff.save()
+        self.assertFalse(self.staff_msgs(self.book(at(self.monday, 13))).exists())
+
+    def test_owner_number_is_not_messaged_twice(self):
+        from bots.models import BotSettings
+        BotSettings.objects.create(business=self.business, alert_owner_whatsapp=True)
+        self.staff.staff_phone = '0700000000'  # the business's own WhatsApp number
+        self.staff.save()
+        booking = self.book(at(self.monday, 10))
+        self.assertFalse(self.staff_msgs(booking).exists())
+        self.assertTrue(Notification.objects.filter(booking=booking, channel='whatsapp',
+                                                    recipient_type='business').exists())
+
+    def test_moved_cancelled_and_reassigned(self):
+        booking = self.book(at(self.monday, 10))
+        with self.captureOnCommitCallbacks(execute=True):
+            services.reschedule_booking(booking, start=at(self.monday, 12), actor_type=BookingEvent.Actor.OWNER)
+        moved = self.staff_msgs(booking).filter(event='staff_booking_changed').get()
+        self.assertIn('has moved from', moved.body)
+
+        with self.captureOnCommitCallbacks(execute=True):
+            services.reschedule_booking(booking, start=at(self.monday, 14), staff=self.bob,
+                                        actor_type=BookingEvent.Actor.OWNER)
+        off = self.staff_msgs(booking).filter(to_address='254722000111', body__contains='off your list').get()
+        self.assertIn('moved to someone else', off.body)
+        new = self.staff_msgs(booking).filter(to_address='254733000222').get()
+        self.assertEqual(new.event, 'staff_new_booking')
+        self.assertIn(f'/team/{self.bob.schedule_token}', new.body)
+
+        with self.captureOnCommitCallbacks(execute=True):
+            services.cancel_booking(booking.__class__.objects.get(pk=booking.pk), actor_type=BookingEvent.Actor.CUSTOMER)
+        cancelled = self.staff_msgs(booking).filter(to_address='254733000222', event='staff_booking_changed').get()
+        self.assertIn('cancelled', cancelled.body)
+
+    def test_whatsapp_template_for_staff_uses_the_update_template_without_buttons(self):
+        from bots.providers import buttons_for, template_payload
+        booking = self.book(at(self.monday, 10))
+        msg = self.staff_msgs(booking).get()
+        self.assertEqual(buttons_for(msg), [])
+        payload = template_payload(msg)
+        self.assertEqual(payload['template']['name'], 'velora_booking_update')
+        params = [p['text'] for p in payload['template']['components'][0]['parameters']]
+        self.assertEqual(params[0], 'Amina')
+        self.assertEqual(params[1], 'Glow Salon')
+        self.assertTrue(params[2].startswith('You have a new booking: Jane Doe'))
+        self.assertIn(f'Your bookings: ', params[2])
+        self.assertIn(str(self.staff.schedule_token), params[2])
+        self.assertNotIn('— Glow Salon', params[2])
+        self.assertEqual(len(payload['template']['components']), 1)
+
+    def test_schedule_page_shows_only_their_bookings_without_contact_details(self):
+        mine = self.book(at(self.monday, 10))
+        self.book(at(self.monday, 10), staff=self.bob)
+        cancelled = self.book(at(self.monday, 15))
+        with self.captureOnCommitCallbacks(execute=True):
+            services.cancel_booking(cancelled, actor_type=BookingEvent.Actor.OWNER)
+        res = self.client.get(f'/bk/public/team/{self.staff.schedule_token}/')
+        self.assertEqual(res.status_code, 200)
+        data = res.json()
+        self.assertEqual(data['staff_name'], 'Amina')
+        self.assertEqual(data['business_name'], 'Glow Salon')
+        self.assertEqual([b['id'] for b in data['bookings']], [mine.id])
+        self.assertEqual(data['bookings'][0]['customer_name'], 'Jane Doe')
+        self.assertNotIn('+254711111111', res.content.decode())
+        self.assertNotIn('jane@example.com', res.content.decode())
+        self.assertEqual(self.client.get('/bk/public/team/00000000-0000-0000-0000-000000000000/').status_code, 404)
+
+    def test_owner_sees_link_can_reset_it_and_phone_is_normalised(self):
+        self.login()
+        res = self.client.get(f'/bn/staff/?business={self.business.id}')
+        row = next(r for r in res.json() if r['id'] == self.staff.id)
+        self.assertTrue(row['schedule_link'].endswith(f'/team/{self.staff.schedule_token}'))
+        self.assertTrue(row['whatsapp_alerts'])
+        old = self.staff.schedule_token
+        res = self.client.post(f'/bn/staff/{self.staff.id}/reset-schedule-link/')
+        self.assertEqual(res.status_code, 200)
+        self.staff.refresh_from_db()
+        self.assertNotEqual(self.staff.schedule_token, old)
+        self.assertEqual(self.client.get(f'/bk/public/team/{old}/').status_code, 404)
+        res = self.client.patch(f'/bn/staff/{self.staff.id}/', {'staff_phone': '0712 345 678',
+                                                                'whatsapp_alerts': False}, format='json')
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(res.json()['staff_phone'], '+254712345678')
+        self.assertFalse(res.json()['whatsapp_alerts'])
+        res = self.client.patch(f'/bn/staff/{self.staff.id}/', {'staff_phone': 'call me'}, format='json')
+        self.assertEqual(res.status_code, 400)
+        # Another owner cannot reset it.
+        self.client.force_authenticate(self.other)
+        self.assertIn(self.client.post(f'/bn/staff/{self.staff.id}/reset-schedule-link/').status_code, (403, 404))

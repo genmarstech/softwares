@@ -4,6 +4,7 @@ import uuid
 from django.db import IntegrityError, transaction
 from django.db.models import ProtectedError
 from rest_framework import status, viewsets
+from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 
@@ -103,3 +104,11 @@ class BusinessStaffViewSet(BusinessScopedMixin, viewsets.ModelViewSet):
         with transaction.atomic():
             check_can_add_staff(serializer.validated_data['business'])
             serializer.save()
+
+    @action(detail=True, methods=['post'], url_path='reset-schedule-link')
+    def reset_schedule_link(self, request, pk=None):
+        """Give the staff member a new private link; the old one stops working."""
+        member = self.get_object()
+        member.schedule_token = uuid.uuid4()
+        member.save(update_fields=['schedule_token', 'updated_at'])
+        return Response(self.get_serializer(member).data)

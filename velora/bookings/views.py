@@ -722,3 +722,55 @@ class PaymentsView(AnalyticsMixin, APIView):
         from .overview import build_payments
         business, date_from, date_to, _ = self.report_args(request)
         return Response(build_payments(business, date_from, date_to))
+
+
+class StaffScheduleView(PublicAPIView):
+    """A staff member's own bookings, behind their private link (/team/<token>).
+
+    No password: the link is the key, like a customer's manage link. It shows only
+    bookings assigned to this staff member, today onwards (plus anything finished
+    earlier today), and never customers' phone numbers or emails. The owner can
+    reset the link from the Team page. Read-only: the owner still manages everything.
+    """
+
+    DAYS_AHEAD = 60
+
+    def get(self, request, token):
+        member = get_object_or_404(BusinessStaff.objects.select_related('business'), schedule_token=token)
+        business = member.business
+        policy = services.get_policy(business)
+        tz = services.business_tz(policy)
+        today = timezone.now().astimezone(tz).date()
+        day_start = datetime.combine(today, datetime.min.time(), tzinfo=tz)
+        bookings = (
+            Booking.objects.filter(staff=member, start__gte=day_start,
+                                   start__lt=day_start + timedelta(days=self.DAYS_AHEAD))
+            .exclude(status__in=[Booking.Status.CANCELLED])
+            .exclude(~Q(status__in=Booking.ACTIVE_STATUSES), start__gte=day_start + timedelta(days=1))
+            .select_related('service', 'customer', 'location')
+            .order_by('start', 'id')
+        )
+        logo = request.build_absolute_uri(business.business_logo.url) if business.business_logo else None
+        return Response({
+            'staff_name': member.staff_name,
+            'business_name': business.business_name,
+            'business_slug': business.slug,
+            'business_logo': logo,
+            'business_category': business.business_category,
+            'timezone': policy.timezone,
+            'today': today.isoformat(),
+            'whatsapp_alerts': bool(member.whatsapp_alerts and member.staff_phone and policy.notify_staff),
+            'bookings': [{
+                'id': b.id,
+                'start': b.start.isoformat(),
+                'end': b.end.isoformat(),
+                'status': b.status,
+                'status_label': b.get_status_display(),
+                'customer_name': b.customer.full_name,
+                'service_name': b.service.service_name,
+                'duration_minutes': int((b.end - b.start).total_seconds() // 60),
+                'notes': b.intake_notes,
+                'location': b.location.name if b.location else '',
+                'channel': b.get_channel_display(),
+            } for b in bookings],
+        })
