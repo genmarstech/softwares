@@ -462,7 +462,11 @@ def _apply(payment):
     sub, _ = Subscription.objects.select_for_update().get_or_create(
         owner_id=payment.owner_id, defaults={'plan': plan.code})
     period = timedelta(days=PERIOD_DAYS)
-    if not sub.paid_until and sub.trial_until and sub.trial_until > now:
+    if sub.on_early_access(now) and sub.early_access_until and (
+            not sub.paid_until or sub.paid_until < sub.early_access_until):
+        # Paying during early access: the paid month starts when it ends.
+        sub.paid_until = sub.early_access_until + period
+    elif not sub.paid_until and sub.trial_until and sub.trial_until > now:
         # Paying during the free days: the paid month starts when they end, so
         # paying early never costs the owner their trial.
         sub.paid_until = sub.trial_until + period

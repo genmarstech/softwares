@@ -542,3 +542,13 @@ class EarlyAccessTests(BillingTestCase):
 
     def test_claim_needs_sign_in(self):
         self.assertEqual(self.claim(self.invite().code, APIClient()).status_code, 403)
+
+    def test_paying_during_early_access_starts_when_it_ends(self):
+        until = timezone.now() + timedelta(days=10)
+        services.grant_early_access(self.owner, until=until)
+        payment = MpesaPayment.objects.create(
+            owner=self.owner, request_id=uuid.uuid4(), plan='basic', amount=400, phone='254712345678')
+        services._mark_paid(payment, receipt='TKX1')
+        sub = Subscription.objects.get(owner=self.owner)
+        self.assertEqual(sub.paid_until, until + timedelta(days=30))
+        self.assertEqual(sub.state(), 'early_access')
