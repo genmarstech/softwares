@@ -167,6 +167,102 @@ class ResetVeloraTests(TestCase):
         self.assertTrue((Path(self.media) / 'logos' / 'glow.png').exists())
 
 
+WORK_MEDIA = tempfile.mkdtemp()
+
+
+@override_settings(MEDIA_ROOT=WORK_MEDIA)
+class WorkPhotoTests(TestCase):
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        shutil.rmtree(WORK_MEDIA, ignore_errors=True)
+
+    def setUp(self):
+        User = get_user_model()
+        self.owner = User.objects.create_user('owner@example.com', 'pass-12345', full_name='Owner')
+        self.client = APIClient()
+        self.client.force_authenticate(self.owner)
+        self.business = Business.objects.create(
+            business_owner=self.owner, business_name='Glow Salon', business_description='Hair',
+            whatsapp_number='+254700000000', business_email='b@example.com')
+        self.service = Service.objects.create(
+            business=self.business, service_name='Knotless braids', price=Decimal('3500'), duration_minutes=180)
+
+    def upload(self, **extra):
+        data = {'business': self.business.id, 'image': photo(size=(4000, 3000)), **extra}
+        return self.client.post('/bn/work/', data, format='multipart')
+
+    def test_upload_is_shrunk_and_gets_a_thumbnail(self):
+        from .models import WorkPhoto
+        response = self.upload(caption=' Fresh knotless ', service=self.service.id)
+        self.assertEqual(response.status_code, 201, response.content)
+        body = response.json()
+        self.assertEqual(body['caption'], 'Fresh knotless')
+        self.assertEqual(body['service_name'], 'Knotless braids')
+        self.assertEqual((body['width'], body['height']), (1600, 1200))
+        photo_row = WorkPhoto.objects.get()
+        with Image.open(photo_row.thumbnail.path) as thumb:
+            self.assertEqual(max(thumb.size), 640)
+        self.assertTrue(body['thumbnail_url'].startswith('http'))
+
+    def test_newest_first_and_reorder(self):
+        first = self.upload().json()['id']
+        second = self.upload().json()['id']
+        listed = self.client.get(f'/bn/work/?business={self.business.id}').json()
+        self.assertEqual([p['id'] for p in listed], [second, first])
+        reordered = self.client.post('/bn/work/reorder/', {'business': self.business.id, 'order': [first, second]}, format='json')
+        self.assertEqual([p['id'] for p in reordered.json()], [first, second])
+
+    def test_public_page_shows_visible_photos_only(self):
+        shown = self.upload(caption='Shown', service=self.service.id).json()['id']
+        hidden = self.upload(caption='Hidden').json()['id']
+        self.client.patch(f'/bn/work/{hidden}/', {'is_visible': False}, format='json')
+        public = APIClient().get(f'/bk/public/{self.business.slug}/').json()
+        self.assertEqual([p['id'] for p in public['work']], [shown])
+        self.assertEqual(public['work'][0]['service'], self.service.id)
+
+    def test_other_owners_cannot_touch_photos(self):
+        pid = self.upload().json()['id']
+        other = get_user_model().objects.create_user('other@example.com', 'pass-12345', full_name='Other')
+        client = APIClient()
+        client.force_authenticate(other)
+        self.assertEqual(client.delete(f'/bn/work/{pid}/').status_code, 404)
+        upload = client.post('/bn/work/', {'business': self.business.id, 'image': photo()}, format='multipart')
+        self.assertEqual(upload.status_code, 400)
+
+    def test_service_must_belong_to_the_business(self):
+        other_biz = Business.objects.create(
+            business_owner=self.owner, business_name='Fade', business_description='',
+            whatsapp_number='+254700000001', business_email='f@example.com')
+        other_service = Service.objects.create(business=other_biz, service_name='Fade', price=Decimal('300'), duration_minutes=30)
+        self.assertEqual(self.upload(service=other_service.id).status_code, 400)
+
+    def test_not_a_photo(self):
+        bad = SimpleUploadedFile('notes.jpg', b'not an image', content_type='image/jpeg')
+        response = self.client.post('/bn/work/', {'business': self.business.id, 'image': bad}, format='multipart')
+        self.assertEqual(response.status_code, 400)
+
+    def test_delete_removes_files(self):
+        from .models import WorkPhoto
+        pid = self.upload().json()['id']
+        paths = [WorkPhoto.objects.get().image.path, WorkPhoto.objects.get().thumbnail.path]
+        self.assertEqual(self.client.delete(f'/bn/work/{pid}/').status_code, 204)
+        self.assertFalse(any(Path(p).exists() for p in paths))
+
+    @override_settings(VELORA_PAYWALL_ENABLED=True)
+    def test_plan_limit(self):
+        from datetime import timedelta
+        from unittest import mock
+        from django.utils import timezone
+        from billing.models import Subscription
+        Subscription.objects.create(owner=self.owner, plan='basic', paid_until=timezone.now() + timedelta(days=30))
+        from billing import plans as plan_mod
+        small = plan_mod.Plan('basic', 'Basic', 400, 2, 5, None, max_work_photos_per_business=1)
+        with mock.patch.dict(plan_mod.PLANS, {'basic': small}):
+            self.assertEqual(self.upload().status_code, 201)
+            response = self.upload()
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.json()['limit'], 'work_photos')
 @override_settings(MEDIA_ROOT=MEDIA, VELORA_API_URL='https://api.getvelora.co.ke')
 class LogoStaysTests(TestCase):
     """A logo uploaded once is still there, at an https address, on every later visit."""

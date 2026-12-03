@@ -1,19 +1,21 @@
-from django.db.models import Count, ProtectedError
+from django.db.models import Count, Min, ProtectedError
 import uuid
 
 from django.db import IntegrityError, transaction
 from django.db.models import ProtectedError
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 
 from billing.permissions import HasWorkspaceAccess
-from billing.services import check_can_add_business, check_can_add_staff
+from billing.services import check_can_add_business, check_can_add_staff, check_can_add_work_photo
 
 from .mixins import BusinessScopedMixin
-from .models import Business, Service, BusinessStaff
-from .serializers import BusinessSerializers, ServiceSerializer, BusinessStaffSerializer
+from .models import Business, Service, BusinessStaff, WorkPhoto
+from .serializers import BusinessSerializers, ServiceSerializer, BusinessStaffSerializer, WorkPhotoSerializer
+from .work_photos import BadPhoto, prepare_work_photo
 
 
 class BusinessViewSets(viewsets.ModelViewSet):
@@ -117,3 +119,60 @@ class BusinessStaffViewSet(BusinessScopedMixin, viewsets.ModelViewSet):
         member.schedule_token = uuid.uuid4()
         member.save(update_fields=['schedule_token', 'updated_at'])
         return Response(self.get_serializer(member).data)
+
+
+class WorkPhotoViewSet(BusinessScopedMixin, viewsets.ModelViewSet):
+    """The business's "Our work" catalog: photos shown on its booking page."""
+
+    queryset = WorkPhoto.objects.select_related('business', 'service')
+    serializer_class = WorkPhotoSerializer
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
+
+    def create(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            large, thumb, width, height = prepare_work_photo(serializer.validated_data.pop('image'))
+        except BadPhoto as exc:
+            return Response({'image': [str(exc)]}, status=status.HTTP_400_BAD_REQUEST)
+        if 'is_visible' not in request.data:
+            # A form upload that leaves it out reads as False in DRF; new photos are shown.
+            serializer.validated_data['is_visible'] = True
+        business = serializer.validated_data['business']
+        with transaction.atomic():
+            check_can_add_work_photo(business)
+            first = WorkPhoto.objects.filter(business=business).aggregate(m=Min('position'))['m']
+            photo = WorkPhoto(
+                **serializer.validated_data,
+                width=width, height=height,
+                position=(first - 1) if first is not None else 0,
+            )
+            photo.image.save(large.name, large, save=False)
+            photo.thumbnail.save(thumb.name, thumb, save=False)
+            photo.save()
+        return Response(self.get_serializer(photo).data, status=status.HTTP_201_CREATED)
+
+    @action(detail=False, methods=['post'])
+    def reorder(self, request):
+        """Body: {"business": id, "order": [photo ids, first to last]}."""
+        business = self.get_business(required=True)
+        order = request.data.get('order')
+        if not isinstance(order, list):
+            return Response({'order': ['Send the photo ids in their new order.']}, status=status.HTTP_400_BAD_REQUEST)
+        photos = {p.id: p for p in WorkPhoto.objects.filter(business=business)}
+        ids = []
+        for raw in order:
+            try:
+                pid = int(raw)
+            except (TypeError, ValueError):
+                continue
+            if pid in photos and pid not in ids:
+                ids.append(pid)
+        # Photos the list left out keep their order, after the ones it named.
+        rest = [p.id for p in sorted(photos.values(), key=lambda p: (p.position, -p.created_at.timestamp())) if p.id not in ids]
+        with transaction.atomic():
+            for index, pid in enumerate(ids + rest):
+                if photos[pid].position != index:
+                    WorkPhoto.objects.filter(pk=pid).update(position=index)
+        queryset = WorkPhoto.objects.filter(business=business).select_related('service')
+        return Response(self.get_serializer(queryset, many=True).data)

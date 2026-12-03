@@ -3,7 +3,7 @@ from rest_framework.validators import UniqueTogetherValidator
 
 from .media import MediaImageField
 from .mixins import owned_businesses
-from .models import Business, Service, BusinessStaff
+from .models import WorkPhoto, Business, Service, BusinessStaff
 
 
 class OwnedBusinessField(serializers.PrimaryKeyRelatedField):
@@ -200,4 +200,59 @@ class BusinessStaffSerializer(serializers.ModelSerializer):
                     clash = clash.exclude(pk=self.instance.pk)
                 if clash.exists():
                     raise serializers.ValidationError({field: [f"A staff member with this {label} already exists."]})
+        return attrs
+
+
+def media_url(request, fieldfile):
+    """Absolute URL of an uploaded file ('' when there is none)."""
+    if not fieldfile:
+        return ''
+    url = fieldfile.url
+    return request.build_absolute_uri(url) if request else url
+
+
+class WorkPhotoSerializer(serializers.ModelSerializer):
+    """A photo in the owner's "Our work" catalog.
+
+    Upload with multipart ``image`` (+ ``business``, optional ``caption``/``service``).
+    The image itself can't be swapped later: delete the photo and add a new one.
+    """
+
+    business = OwnedBusinessField()
+    image = serializers.ImageField(write_only=True)
+    image_url = serializers.SerializerMethodField()
+    thumbnail_url = serializers.SerializerMethodField()
+    service_name = serializers.CharField(source="service.service_name", read_only=True, default="")
+
+    class Meta:
+        model = WorkPhoto
+        fields = [
+            "id", "business", "image", "image_url", "thumbnail_url", "width", "height",
+            "caption", "service", "service_name", "is_visible", "position", "created_at", "updated_at",
+        ]
+        read_only_fields = ["id", "width", "height", "position", "created_at", "updated_at"]
+
+    def get_image_url(self, obj):
+        return media_url(self.context.get("request"), obj.image)
+
+    def get_thumbnail_url(self, obj):
+        return media_url(self.context.get("request"), obj.thumbnail or obj.image)
+
+    def validate_caption(self, value):
+        return (value or "").strip()
+
+    def get_fields(self):
+        fields = super().get_fields()
+        if self.instance is not None:
+            # Editing: caption, service and visibility only.
+            fields["image"].required = False
+            fields["image"].read_only = True
+            fields["business"].read_only = True
+        return fields
+
+    def validate(self, attrs):
+        business = attrs.get("business", getattr(self.instance, "business", None))
+        service = attrs.get("service")
+        if service is not None and business is not None and service.business_id != business.id:
+            raise serializers.ValidationError({"service": ["This service belongs to another business."]})
         return attrs

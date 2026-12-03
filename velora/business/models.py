@@ -3,6 +3,8 @@ import uuid
 from django.db import models
 from django.conf import settings
 from django.db.models import UniqueConstraint
+from django.db.models.signals import post_delete
+from django.dispatch import receiver
 
 # Create your models here.
 
@@ -159,3 +161,45 @@ class BusinessStaff(models.Model):
 
 
 
+
+
+class WorkPhoto(models.Model):
+    """A photo of the business's work (a finished braid, a nail set, a fade...).
+
+    Owners post these from the dashboard's "Our work" page and they show on the
+    public booking page, optionally linked to the service that produced them so a
+    customer can go from the photo straight to booking it.
+    """
+
+    business = models.ForeignKey(Business, on_delete=models.CASCADE, related_name='work_photos')
+    # Both files are re-encoded on upload (see business/work_photos.py), which also
+    # drops the phone's EXIF data, GPS location included.
+    image = models.ImageField(upload_to='work_photos/%y/%m/')
+    thumbnail = models.ImageField(upload_to='work_photos/%y/%m/thumbs/', blank=True)
+    width = models.PositiveIntegerField(default=0)
+    height = models.PositiveIntegerField(default=0)
+    caption = models.CharField(max_length=160, blank=True)
+    service = models.ForeignKey(
+        Service, on_delete=models.SET_NULL, null=True, blank=True, related_name='work_photos',
+        help_text='The service this photo shows. Customers can book it from the photo.',
+    )
+    is_visible = models.BooleanField(default=True, help_text='Shown on the booking page')
+    # Lower comes first. New photos get the lowest number, so they lead.
+    position = models.IntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['position', '-created_at']
+
+    def __str__(self):
+        return f"Work photo {self.pk} of {self.business_id}"
+
+
+@receiver(post_delete, sender=WorkPhoto)
+def _delete_work_photo_files(sender, instance, **kwargs):
+    # Runs for single deletes and for a business being deleted (cascade), so the
+    # files never outlive their row.
+    for field in (instance.image, instance.thumbnail):
+        if field and field.name:
+            field.storage.delete(field.name)

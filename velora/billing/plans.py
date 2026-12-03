@@ -32,15 +32,20 @@ class Plan:
     max_staff_per_business: int
     # KES for the first month when the owner has never used the offer; None = no offer.
     first_month_price: int | None = None
+    # Photos in a business's "Our work" catalog (shown on its booking page).
+    max_work_photos_per_business: int = 30
 
     def as_dict(self):
         return asdict(self)
 
 
 PLANS = {
-    'basic': Plan('basic', 'Basic', 400, max_businesses=2, max_staff_per_business=5),
-    'standard': Plan('standard', 'Standard', 750, max_businesses=5, max_staff_per_business=15, first_month_price=350),
-    'premium': Plan('premium', 'Premium', 1000, max_businesses=10, max_staff_per_business=30, first_month_price=350),
+    'basic': Plan('basic', 'Basic', 400, max_businesses=2, max_staff_per_business=5,
+                  max_work_photos_per_business=30),
+    'standard': Plan('standard', 'Standard', 750, max_businesses=5, max_staff_per_business=15, first_month_price=350,
+                     max_work_photos_per_business=60),
+    'premium': Plan('premium', 'Premium', 1000, max_businesses=10, max_staff_per_business=30, first_month_price=350,
+                    max_work_photos_per_business=120),
 }
 
 # Owners on early access (given by the Velora team, nothing to pay) get this plan's limits.

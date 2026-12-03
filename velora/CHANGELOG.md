@@ -10,6 +10,14 @@ Velora follows [semantic versioning](https://semver.org), counted from what busi
 The notes the app shows live in [`releases/catalog.py`](releases/catalog.py). Keep this file in
 step with it (a test checks the versions match). How to cut a release: [docs/RELEASES.md](docs/RELEASES.md).
 
+## 4.0.0 · 2026-12-03 · Show off your work
+
+- Our work: owners post photos of their work (caption, optional linked service, show/hide, reorder) from the workspace.
+- Booking pages show the photos in a gallery with a full-screen view and "Book this" for linked services.
+- Photos are shrunk on upload (1600px + 640px thumbnail) and stripped of location data; plan limits 30 / 60 / 120 per business.
+- Fixes: uploaded logos and business details stay saved; onboarding resumes where it was left, across devices (softwares#54, frontend#53).
+- Fixes: booking times follow the business's time zone, 12- or 24-hour clock (Settings), open times grouped morning/afternoon/evening/night (softwares#53, frontend#52).
+
 ## 3.0.0 · 2026-11-30 · Your team gets their own bookings
 
 - Customers can choose and rebook their favourite team member.

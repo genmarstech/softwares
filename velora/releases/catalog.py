@@ -80,6 +80,42 @@ def parse(version):
 # Newest first.
 RELEASES = (
     Release(
+        version='4.0.0',
+        date=date(2026, 12, 3),
+        title='Show off your work',
+        summary='Your booking page can now show your best work. Post photos of finished looks, add a short '
+                'caption and link each one to the service it shows, so customers can see what they are '
+                'booking and book it straight from the photo. This update also fixes saved logos, '
+                'setup progress and booking times.',
+        highlights=(
+            Highlight(
+                'Post your work',
+                'Add photos of your best braids, nails, cuts or treatments on the new Our work page. '
+                'They appear on your booking page, newest first, in the order you choose.',
+                page='work', action='Add your first photos',
+            ),
+            Highlight(
+                'Book straight from a photo',
+                'Link a photo to a service and customers get a “Book this” button right under it.',
+                page='work', action='Open Our work',
+            ),
+            Highlight(
+                'Your logo and details stay saved',
+                'Logos you upload no longer disappear after you log out and back in, and every detail '
+                'you enter shows in your workspace. If you close the tab while setting up, Velora takes '
+                'you back to the step you were on.',
+                page='settings', action='Check your details',
+            ),
+            Highlight(
+                'Times that match your business',
+                'Booking links, confirmations and reminders use your business’s time zone, in 12-hour '
+                'or 24-hour time (your choice in Settings), with open times grouped into morning, '
+                'afternoon, evening and night.',
+                page='settings', action='Choose your clock',
+            ),
+        ),
+    ),
+    Release(
         version='3.0.0',
         date=date(2026, 11, 30),
         title='Your team gets their own bookings',
