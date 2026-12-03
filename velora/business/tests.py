@@ -263,6 +263,8 @@ class WorkPhotoTests(TestCase):
             response = self.upload()
         self.assertEqual(response.status_code, 403)
         self.assertEqual(response.json()['limit'], 'work_photos')
+
+
 @override_settings(MEDIA_ROOT=MEDIA, VELORA_API_URL='https://api.getvelora.co.ke')
 class LogoStaysTests(TestCase):
     """A logo uploaded once is still there, at an https address, on every later visit."""

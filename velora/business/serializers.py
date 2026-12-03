@@ -204,11 +204,9 @@ class BusinessStaffSerializer(serializers.ModelSerializer):
 
 
 def media_url(request, fieldfile):
-    """Absolute URL of an uploaded file ('' when there is none)."""
-    if not fieldfile:
-        return ''
-    url = fieldfile.url
-    return request.build_absolute_uri(url) if request else url
+    """Absolute URL of an uploaded file ('' when there is none). See business/media.py."""
+    from .media import absolute_media_url
+    return absolute_media_url(request, fieldfile) or ''
 
 
 class WorkPhotoSerializer(serializers.ModelSerializer):
