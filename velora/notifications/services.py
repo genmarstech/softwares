@@ -48,8 +48,9 @@ def booking_page_link(business):
 
 
 def _when(booking, start=None):
-    local = (start or booking.start).astimezone(_tz(booking.business))
-    return local.strftime('%a %d %b %Y at %H:%M')
+    """'Wed 3 Dec 2026 at 2:30 PM (afternoon)', in the business's time zone and clock format."""
+    from bookings.services import format_when
+    return format_when(start or booking.start, _policy(booking.business))
 
 
 def _address_for(customer, channel):

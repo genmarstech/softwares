@@ -75,6 +75,11 @@ class BusinessViewSets(viewsets.ModelViewSet):
             # so the availability engine has something to work with straight away.
             from bookings.services import ensure_business_defaults
             ensure_business_defaults(business)
+            # Made by the setup steps (only they send a creation id): remember it, so
+            # closing the tab now still reopens setup on the services step.
+            if business.creation_request_id:
+                from identity.onboarding import record_business_created
+                record_business_created(self.request.user, business)
 
 
 class ServicesViewSet(BusinessScopedMixin, viewsets.ModelViewSet):

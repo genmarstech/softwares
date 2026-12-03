@@ -1,6 +1,7 @@
 from rest_framework import serializers
 from rest_framework.validators import UniqueTogetherValidator
 
+from .media import MediaImageField
 from .mixins import owned_businesses
 from .models import WorkPhoto, Business, Service, BusinessStaff
 
@@ -18,6 +19,8 @@ class BusinessSerializers(serializers.ModelSerializer):
     business_category_label = serializers.CharField(
         source="get_business_category_display", read_only=True
     )
+    # Always a full https address, so the logo shows on every page of the Vercel site.
+    business_logo = MediaImageField(required=False, allow_null=True)
     # Shown on the owner's "Select a business" cards.
     service_count = serializers.SerializerMethodField()
 
@@ -201,11 +204,9 @@ class BusinessStaffSerializer(serializers.ModelSerializer):
 
 
 def media_url(request, fieldfile):
-    """Absolute URL of an uploaded file ('' when there is none)."""
-    if not fieldfile:
-        return ''
-    url = fieldfile.url
-    return request.build_absolute_uri(url) if request else url
+    """Absolute URL of an uploaded file ('' when there is none). See business/media.py."""
+    from .media import absolute_media_url
+    return absolute_media_url(request, fieldfile) or ''
 
 
 class WorkPhotoSerializer(serializers.ModelSerializer):

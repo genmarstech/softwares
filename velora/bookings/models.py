@@ -15,6 +15,13 @@ class BookingPolicy(models.Model):
     business = models.OneToOneField(Business, on_delete=models.CASCADE, related_name='booking_policy')
 
     timezone = models.CharField(max_length=64, default='Africa/Nairobi')
+
+    class TimeFormat(models.TextChoices):
+        TWELVE = '12h', '12-hour (2:30 PM)'
+        TWENTY_FOUR = '24h', '24-hour (14:30)'
+
+    # How times are written for this business's customers: booking page, links, emails and chats.
+    time_format = models.CharField(max_length=3, choices=TimeFormat.choices, default=TimeFormat.TWELVE)
     slot_interval_minutes = models.PositiveIntegerField(default=15)
     min_notice_minutes = models.PositiveIntegerField(
         default=60, help_text='How long before an appointment it can still be booked online'

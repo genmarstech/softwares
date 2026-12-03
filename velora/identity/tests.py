@@ -5,7 +5,7 @@ from unittest import mock
 from django.contrib.auth import get_user_model
 from django.contrib.auth.tokens import default_token_generator
 from django.core.cache import cache
-from django.test import override_settings
+from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
 from bookings.tests import VeloraTestCase
@@ -181,3 +181,76 @@ class CustomerPasswordResetTests(ResetTestCase):
         self.post('/cu/login/', {'phone_number': '0722000111', 'password': 'Velora-pass-1'})
         response = self.post('/cu/password-reset/validate/', {'uid': link['uid'], 'token': link['token']})
         self.assertEqual(response.status_code, 400)
+
+
+class OnboardingProgressTests(TestCase):
+    """Closing the tab during "Set up your business" comes back to the same step."""
+
+    def setUp(self):
+        from django.contrib.auth import get_user_model
+        from rest_framework.test import APIClient
+        self.owner = get_user_model().objects.create_user('new@example.com', 'pass-12345', full_name='New Owner')
+        self.client = APIClient()
+        self.client.force_authenticate(self.owner)
+
+    def create_business(self):
+        import uuid
+        return self.client.post('/bn/business/', {
+            'business_name': 'Glow Salon', 'business_description': 'Hair', 'business_category': 'SC',
+            'whatsapp_number': '+254700000000', 'business_email': 'glow@example.com',
+            'creation_request_id': str(uuid.uuid4()),
+        }, format='multipart')
+
+    def test_nothing_started(self):
+        data = self.client.get('/idn/api/onboarding/').json()
+        self.assertFalse(data['active'])
+        self.assertEqual(data['step'], 1)
+
+    def test_step_one_draft_comes_back(self):
+        draft = {'business': {'business_name': 'Glow', 'business_category': 'SC'}}
+        response = self.client.put('/idn/api/onboarding/', {'step': 1, 'draft': draft}, format='json')
+        self.assertEqual(response.status_code, 200, response.content)
+        data = self.client.get('/idn/api/onboarding/').json()
+        self.assertTrue(data['active'])
+        self.assertEqual(data['draft'], draft)
+
+    def test_creating_the_business_moves_to_services(self):
+        self.client.put('/idn/api/onboarding/', {'step': 1, 'draft': {'business': {'business_name': 'Glow'}}}, format='json')
+        created = self.create_business()
+        self.assertEqual(created.status_code, 201, created.content)
+        data = self.client.get('/idn/api/onboarding/').json()
+        self.assertTrue(data['active'])
+        self.assertEqual(data['step'], 2)
+        self.assertEqual(data['business']['id'], created.json()['id'])
+        self.assertNotIn('business', data['draft'])
+
+    def test_later_steps_and_finish(self):
+        business_id = self.create_business().json()['id']
+        response = self.client.put('/idn/api/onboarding/', {
+            'step': 3, 'business': business_id, 'draft': {'staff': {'staff_name': 'Amina'}, 'junk': {'x': 1}},
+        }, format='json')
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()['draft'], {'staff': {'staff_name': 'Amina'}})
+        self.assertEqual(self.client.get('/idn/api/onboarding/').json()['step'], 3)
+        self.client.post('/idn/api/onboarding/finish/')
+        self.assertFalse(self.client.get('/idn/api/onboarding/').json()['active'])
+
+    def test_cannot_point_at_someone_elses_business(self):
+        from django.contrib.auth import get_user_model
+        from business.models import Business
+        other = get_user_model().objects.create_user('other@example.com', 'pass-12345', full_name='Other')
+        theirs = Business.objects.create(
+            business_owner=other, business_name='Theirs', business_description='x',
+            whatsapp_number='+254700000001', business_email='t@example.com',
+        )
+        response = self.client.put('/idn/api/onboarding/', {'step': 2, 'business': theirs.id}, format='json')
+        self.assertEqual(response.status_code, 400)
+
+    def test_step_two_needs_a_business(self):
+        response = self.client.put('/idn/api/onboarding/', {'step': 2}, format='json')
+        self.assertEqual(response.status_code, 400)
+
+    def test_start_over(self):
+        self.client.put('/idn/api/onboarding/', {'step': 1, 'draft': {'business': {'business_name': 'Glow'}}}, format='json')
+        self.assertEqual(self.client.delete('/idn/api/onboarding/').status_code, 204)
+        self.assertFalse(self.client.get('/idn/api/onboarding/').json()['active'])

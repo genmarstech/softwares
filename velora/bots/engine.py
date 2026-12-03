@@ -14,6 +14,7 @@ from datetime import datetime
 
 from django.utils import timezone
 
+from bookings import services as booking_services
 from bookings.models import Booking
 
 from . import booking as svc
@@ -76,8 +77,13 @@ def fmt_day(day):
 
 
 def fmt_when(business, dt):
-    local = dt.astimezone(svc.local_tz(business))
-    return local.strftime('%a %-d %b at %H:%M')
+    return booking_services.format_when(dt, booking_services.get_policy(business), with_year=False)
+
+
+def fmt_clock(business, dt):
+    """A slot button: '9:30 AM' or '09:30', following the business's clock setting."""
+    policy = booking_services.get_policy(business)
+    return booking_services.format_clock(dt.astimezone(booking_services.business_tz(policy)), policy)
 
 
 def booking_line(booking):
@@ -460,7 +466,7 @@ class Conversation:
             return self.choose_day('')
         tz = svc.local_tz(self.business)
         chunk = slots[page * SLOTS_PER_PAGE:(page + 1) * SLOTS_PER_PAGE]
-        options = [Option(f'slot:{s["start"].astimezone(tz):%Y%m%d%H%M}', s['start'].astimezone(tz).strftime('%H:%M'))
+        options = [Option(f'slot:{s["start"].astimezone(tz):%Y%m%d%H%M}', fmt_clock(self.business, s['start']))
                    for s in chunk]
         if len(slots) > (page + 1) * SLOTS_PER_PAGE:
             options.append(Option(f'slots:{day:%Y%m%d}:{page + 1}', 'Later times'))
