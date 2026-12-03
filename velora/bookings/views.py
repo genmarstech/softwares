@@ -45,16 +45,19 @@ def parse_day(value, field='date'):
     return day
 
 
-def serialize_slots(slots, tz):
-    return [
-        {
+def serialize_slots(slots, policy):
+    tz = services.business_tz(policy)
+    result = []
+    for s in slots:
+        local = s['start'].astimezone(tz)
+        result.append({
             'start': s['start'].isoformat(),
             'end': s['end'].isoformat(),
-            'label': s['start'].astimezone(tz).strftime('%H:%M'),
+            'label': services.format_clock(local, policy),
+            'period': services.day_period(local),
             'staff_ids': s['staff_ids'],
-        }
-        for s in slots
-    ]
+        })
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -325,8 +328,10 @@ class OwnerAvailabilityView(BusinessScopedMixin, APIView):
         enforce = request.query_params.get('override') != '1'
         slots = services.get_available_slots(business, service, day, staff=staff, enforce_window=enforce,
                                              exclude_booking_id=request.query_params.get('exclude'))
-        tz = services.business_tz(services.get_policy(business))
-        return Response({'date': day.isoformat(), 'timezone': str(tz), 'slots': serialize_slots(slots, tz)})
+        policy = services.get_policy(business)
+        return Response({'date': day.isoformat(), 'timezone': str(services.business_tz(policy)),
+                         'time_format': policy.time_format,
+                         'slots': serialize_slots(slots, policy)})
 
 
 class WaitlistViewSet(BusinessScopedMixin, mixins.ListModelMixin, mixins.UpdateModelMixin,
@@ -413,6 +418,7 @@ class PublicBusinessView(PublicAPIView):
             'staff': PublicStaffSerializer(staff_qs, many=True).data,
             'policy': {
                 'timezone': policy.timezone,
+                'time_format': policy.time_format,
                 'max_advance_days': policy.max_advance_days,
                 'min_notice_minutes': policy.min_notice_minutes,
                 'cancellation_window_hours': policy.cancellation_window_hours,
@@ -436,8 +442,10 @@ class PublicAvailabilityView(PublicAPIView):
                  if staff_id else None)
         day = parse_day(request.query_params.get('date'))
         slots = services.get_available_slots(business, service, day, staff=staff)
-        tz = services.business_tz(services.get_policy(business))
-        return Response({'date': day.isoformat(), 'timezone': str(tz), 'slots': serialize_slots(slots, tz)})
+        policy = services.get_policy(business)
+        return Response({'date': day.isoformat(), 'timezone': str(services.business_tz(policy)),
+                         'time_format': policy.time_format,
+                         'slots': serialize_slots(slots, policy)})
 
 
 class PublicAvailableDaysView(PublicAPIView):
@@ -534,6 +542,7 @@ class PublicManageView(PublicAPIView):
             'reschedule_window_hours': policy.reschedule_window_hours,
             'max_reschedules': policy.max_reschedules,
             'timezone': policy.timezone,
+            'time_format': policy.time_format,
             'policy_notes': policy.policy_notes,
         }
         return Response(data)
@@ -758,6 +767,7 @@ class StaffScheduleView(PublicAPIView):
             'business_logo': logo,
             'business_category': business.business_category,
             'timezone': policy.timezone,
+            'time_format': policy.time_format,
             'today': today.isoformat(),
             'whatsapp_alerts': bool(member.whatsapp_alerts and member.staff_phone and policy.notify_staff),
             'bookings': [{

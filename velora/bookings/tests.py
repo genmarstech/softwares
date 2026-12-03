@@ -1041,3 +1041,52 @@ class StaffWhatsAppTests(VeloraTestCase):
         # Another owner cannot reset it.
         self.client.force_authenticate(self.other)
         self.assertIn(self.client.post(f'/bn/staff/{self.staff.id}/reset-schedule-link/').status_code, (403, 404))
+
+
+class TimeFormatTests(VeloraTestCase):
+    """Customers see times on the business's clock: its time zone, 12 or 24 hour, with a day-part hint."""
+
+    def test_format_helpers(self):
+        tz = ZoneInfo('Africa/Nairobi')
+        self.assertEqual(services.format_clock(datetime(2026, 12, 7, 0, 5, tzinfo=tz), self.policy), '12:05 AM')
+        self.assertEqual(services.format_clock(datetime(2026, 12, 7, 12, 0, tzinfo=tz), self.policy), '12:00 PM')
+        self.assertEqual(services.format_clock(datetime(2026, 12, 7, 19, 30, tzinfo=tz), self.policy), '7:30 PM')
+        self.policy.time_format = '24h'
+        self.assertEqual(services.format_clock(datetime(2026, 12, 7, 7, 30, tzinfo=tz), self.policy), '07:30')
+        self.assertEqual(services.format_clock(datetime(2026, 12, 7, 19, 30, tzinfo=tz), self.policy), '19:30')
+        periods = {h: services.day_period(time(h)) for h in (0, 4, 5, 11, 12, 16, 17, 20, 21, 23)}
+        self.assertEqual(periods, {0: 'night', 4: 'night', 5: 'morning', 11: 'morning', 12: 'afternoon',
+                                   16: 'afternoon', 17: 'evening', 20: 'evening', 21: 'night', 23: 'night'})
+
+    def test_when_uses_business_time_zone_not_utc(self):
+        utc_start = datetime(2026, 12, 7, 11, 30, tzinfo=ZoneInfo('UTC'))  # 14:30 in Nairobi
+        self.assertEqual(services.format_when(utc_start, self.policy), 'Mon 7 Dec 2026 at 2:30 PM (afternoon)')
+        self.policy.timezone = 'Europe/London'
+        self.policy.time_format = '24h'
+        self.assertEqual(services.format_when(utc_start, self.policy), 'Mon 7 Dec 2026 at 11:30 (morning)')
+
+    def test_public_endpoints_carry_the_clock_setting(self):
+        self.policy.time_format = '24h'
+        self.policy.save()
+        info = self.client.get('/bk/public/glow-salon/').json()
+        self.assertEqual(info['policy']['time_format'], '24h')
+        avail = self.client.get('/bk/public/glow-salon/availability/',
+                                {'service': self.service.id, 'date': self.monday.isoformat()}).json()
+        self.assertEqual(avail['time_format'], '24h')
+        self.assertEqual(avail['timezone'], 'Africa/Nairobi')
+        self.assertTrue(avail['slots'])
+        for slot in avail['slots']:
+            local = datetime.fromisoformat(slot['start']).astimezone(ZoneInfo('Africa/Nairobi'))
+            self.assertEqual(slot['label'], f'{local:%H:%M}')
+            self.assertEqual(slot['period'], services.day_period(local))
+        booking = self.book(datetime.combine(self.monday, time(15), tzinfo=ZoneInfo('Africa/Nairobi')))
+        manage = self.client.get(f'/bk/public/manage/{booking.manage_token}/').json()
+        self.assertEqual(manage['policy']['time_format'], '24h')
+
+    def test_owner_can_switch_clock_format(self):
+        self.login()
+        ok = self.client.patch(f'/bk/policy/?business={self.business.id}', {'time_format': '24h'}, format='json')
+        self.assertEqual(ok.status_code, 200, ok.content)
+        self.assertEqual(ok.json()['time_format'], '24h')
+        bad = self.client.patch(f'/bk/policy/?business={self.business.id}', {'time_format': '36h'}, format='json')
+        self.assertEqual(bad.status_code, 400)

@@ -70,6 +70,44 @@ def business_tz(policy):
         return ZoneInfo('UTC')
 
 
+# Part of the day a local time falls in, so customers can tell 7:00 from 19:00 at a glance.
+DAY_PERIODS = (
+    (5, 'morning'),
+    (12, 'afternoon'),
+    (17, 'evening'),
+    (21, 'night'),
+)
+
+
+def day_period(local):
+    """'morning', 'afternoon', 'evening' or 'night' for a local datetime or time."""
+    hour = local.hour
+    period = 'night'
+    for first_hour, name in DAY_PERIODS:
+        if hour >= first_hour:
+            period = name
+    return period
+
+
+def uses_12h(policy):
+    return getattr(policy, 'time_format', '12h') != '24h'
+
+
+def format_clock(local, policy):
+    """'2:30 PM' (12-hour) or '14:30' (24-hour), following the business setting."""
+    if uses_12h(policy):
+        hour = local.hour % 12 or 12
+        return f'{hour}:{local.minute:02d} {"AM" if local.hour < 12 else "PM"}'
+    return f'{local.hour:02d}:{local.minute:02d}'
+
+
+def format_when(dt, policy, with_year=True):
+    """'Wed 3 Dec 2026 at 2:30 PM (afternoon)' in the business's own time zone."""
+    local = dt.astimezone(business_tz(policy))
+    day = f'{local:%a} {local.day} {local:%b}' + (f' {local.year}' if with_year else '')
+    return f'{day} at {format_clock(local, policy)} ({day_period(local)})'
+
+
 def money(value):
     return Decimal(value).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
 

@@ -231,7 +231,7 @@ class TelegramFlowTests(BotTestCase):
         self.tg(data=f'rs:{booking.id}')
         self.tg(data=f'slot:{self.monday:%Y%m%d}1400')
         replies = self.tg(data='ok')
-        self.assertIn('14:00', replies[0].text)
+        self.assertIn('2:00 PM (afternoon)', replies[0].text)
         booking.refresh_from_db()
         self.assertEqual(booking.start.astimezone(NAIROBI).hour, 14)
 
