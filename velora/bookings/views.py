@@ -383,6 +383,32 @@ def _chat_links(business):
     return {k: v for k, v in links.items() if v}
 
 
+def _public_work(request, business):
+    from billing.services import work_photo_limit
+    from business.serializers import media_url
+
+    photos = (
+        business.work_photos.filter(is_visible=True)
+        .select_related('service')
+        .order_by('position', '-created_at')[:work_photo_limit(business)]
+    )
+    rows = []
+    for photo in photos:
+        # A hidden service's photo still shows, but can't be booked from.
+        service = photo.service if photo.service and photo.service.is_available else None
+        rows.append({
+            'id': photo.id,
+            'image': media_url(request, photo.image),
+            'thumbnail': media_url(request, photo.thumbnail or photo.image),
+            'width': photo.width,
+            'height': photo.height,
+            'caption': photo.caption,
+            'service': service.id if service else None,
+            'service_name': service.service_name if service else '',
+        })
+    return rows
+
+
 class PublicBusinessView(PublicAPIView):
     def get(self, request, business_id):
         business = public_business(business_id)
@@ -411,6 +437,8 @@ class PublicBusinessView(PublicAPIView):
             # Book in WhatsApp instead: opens the Velora number with this business's reference.
             'chat_links': _chat_links(business) if readiness['ready'] else {},
             'staff': PublicStaffSerializer(staff_qs, many=True).data,
+            # "Our work": the photos the owner chose to show, in their order.
+            'work': _public_work(request, business),
             'policy': {
                 'timezone': policy.timezone,
                 'max_advance_days': policy.max_advance_days,

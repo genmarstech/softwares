@@ -148,6 +148,30 @@ def check_can_add_staff(business):
         })
 
 
+def check_can_add_work_photo(business):
+    """Call inside the transaction that adds a photo to the business's work catalog."""
+    if not paywall_enabled():
+        return
+    from business.models import WorkPhoto
+
+    plan = _locked_plan(business.business_owner)
+    limit = plan.max_work_photos_per_business
+    if WorkPhoto.objects.filter(business=business).count() >= limit:
+        raise PlanLimitReached({
+            'detail': _limit_message(plan, f'{limit} work photos per business'),
+            'code': 'plan_limit', 'limit': 'work_photos', 'plan': plan.code,
+        })
+
+
+def work_photo_limit(business):
+    """How many work photos this business may show (its owner's plan; the biggest without a paywall)."""
+    if not paywall_enabled():
+        return max(p.max_work_photos_per_business for p in PLANS.values())
+    sub = subscription_for(business.business_owner)
+    plan = sub.plan_info if sub else None
+    return plan.max_work_photos_per_business if plan else PLANS['basic'].max_work_photos_per_business
+
+
 # ---------------------------------------------------------------------------
 # The first-month offer
 # ---------------------------------------------------------------------------
