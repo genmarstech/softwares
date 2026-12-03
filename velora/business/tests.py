@@ -263,3 +263,54 @@ class WorkPhotoTests(TestCase):
             response = self.upload()
         self.assertEqual(response.status_code, 403)
         self.assertEqual(response.json()['limit'], 'work_photos')
+@override_settings(MEDIA_ROOT=MEDIA, VELORA_API_URL='https://api.getvelora.co.ke')
+class LogoStaysTests(TestCase):
+    """A logo uploaded once is still there, at an https address, on every later visit."""
+
+    def setUp(self):
+        self.owner = get_user_model().objects.create_user('logo@example.com', 'pass-12345', full_name='Logo Owner')
+        self.client = APIClient()
+        self.client.force_authenticate(self.owner)
+        response = self.client.post('/bn/business/', {
+            'business_name': 'Glow Salon', 'business_description': 'Hair', 'business_category': 'SC',
+            'whatsapp_number': '+254700000000', 'business_email': 'glow@example.com',
+            'business_logo': photo(size=(300, 300)),
+        }, format='multipart')
+        self.assertEqual(response.status_code, 201, response.content)
+        self.business = Business.objects.get(pk=response.json()['id'])
+
+    def test_logo_address_is_absolute_https_everywhere(self):
+        listed = self.client.get('/bn/business/').json()
+        rows = listed['results'] if isinstance(listed, dict) else listed
+        self.assertTrue(rows[0]['business_logo'].startswith('https://api.getvelora.co.ke/media/business_logos/'))
+        public = APIClient().get(f'/bk/public/{self.business.slug}/').json()
+        self.assertEqual(public['business_logo'], rows[0]['business_logo'])
+
+    def test_saving_the_profile_without_a_new_logo_keeps_the_old_one(self):
+        before = self.business.business_logo.name
+        response = self.client.patch(f'/bn/business/{self.business.id}/', {
+            'business_name': 'Glow Salon & Spa',
+        }, format='multipart')
+        self.assertEqual(response.status_code, 200, response.content)
+        self.business.refresh_from_db()
+        self.assertEqual(self.business.business_logo.name, before)
+        self.assertTrue(response.json()['business_logo'].endswith(before.split('/')[-1]))
+
+    def test_logo_survives_logout_and_login(self):
+        client = APIClient()
+        self.assertTrue(client.login(email='logo@example.com', password='pass-12345'))
+        client.logout()
+        client.login(email='logo@example.com', password='pass-12345')
+        listed = client.get('/bn/business/').json()
+        rows = listed['results'] if isinstance(listed, dict) else listed
+        self.assertIsNotNone(rows[0]['business_logo'])
+
+    def test_check_media_reports_missing_files(self):
+        from django.core.management import call_command
+        out = io.StringIO()
+        call_command('check_media', stdout=out)
+        self.assertIn('0 file(s) missing', out.getvalue())
+        self.business.business_logo.storage.delete(self.business.business_logo.name)
+        out = io.StringIO()
+        call_command('check_media', stdout=out)
+        self.assertIn('1 file(s) missing', out.getvalue())

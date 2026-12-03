@@ -93,6 +93,25 @@ docker compose up -d
 
 Try a restore once before you need one.
 
+## Logos and photos
+
+Uploaded logos live in the `prod_media` Docker volume (mounted at `/app/media` in the API and served by
+nginx at `/media/`). The volume survives `docker compose up -d --build` and `down`, but **not**
+`docker compose down -v`, `docker volume prune`, or `reset_velora` without `--keep-media`. Never use `-v`
+on this stack.
+
+Set `VELORA_API_URL=https://api.getvelora.co.ke` in `.env.production`: every logo address is built from
+it, so the site always gets an https link on the API's own domain.
+
+To check that every logo a business uploaded is still on disk:
+
+```bash
+docker compose exec api python manage.py check_media
+```
+
+It lists any business whose logo file is missing. Put those back from the newest `backups/media_*.tar.gz`
+(the last command of the restore above), or ask the owner to upload it again in Settings.
+
 ## Starting again from empty
 
 `reset_velora` deletes every account, business, booking, payment and logo, and keeps the schema.
