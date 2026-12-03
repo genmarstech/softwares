@@ -63,6 +63,33 @@ class QuoteView(APIView):
                          'regular_price': plan.price})
 
 
+class EarlyAccessInviteView(APIView):
+    """GET: whether an early access link still works, for its public page."""
+
+    authentication_classes = []
+    permission_classes = [AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'early_access'
+
+    def get(self, request, code):
+        return Response(services.invite_info(code))
+
+
+class EarlyAccessClaimView(APIView):
+    """POST {code}: the signed-in owner joins early access with a link."""
+
+    permission_classes = [IsAuthenticated]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'early_access'
+
+    def post(self, request):
+        try:
+            services.claim_invite(request.user, request.data.get('code') or '')
+        except services.BillingError as exc:
+            return _error(exc)
+        return Response(services.billing_summary(request.user), status=status.HTTP_200_OK)
+
+
 class TrialView(APIView):
     """POST {plan}: skip paying for now. The plan runs free for a few days, once."""
 

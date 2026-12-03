@@ -458,3 +458,87 @@ class ComplimentaryTests(BillingTestCase):
     def test_trial_is_not_complimentary(self):
         self.client.post('/billing/trial/', {'plan': 'basic'}, format='json')
         self.assertFalse(self.client.get('/billing/subscription/').data['complimentary'])
+
+
+class EarlyAccessTests(BillingTestCase):
+    def invite(self, **fields):
+        from .models import EarlyAccessInvite
+        return EarlyAccessInvite.objects.create(label='Friends & family', **fields)
+
+    def claim(self, code, client=None):
+        return (client or self.client).post('/billing/early-access/claim/', {'code': code}, format='json')
+
+    def test_admin_grant_opens_the_workspace_without_paying(self):
+        self.assertEqual(self.client.get('/bn/business/').status_code, 402)
+        services.grant_early_access(self.owner)
+        self.assertEqual(self.client.get('/bn/business/').status_code, 200)
+        data = self.client.get('/billing/subscription/').data
+        self.assertEqual(data['state'], 'early_access')
+        self.assertTrue(data['early_access'])
+        self.assertIsNone(data['early_access_until'])
+        self.assertEqual(data['plan']['code'], 'premium')  # every feature: the biggest plan's limits
+
+    def test_early_access_gets_premium_limits(self):
+        services.grant_early_access(self.owner)
+        for i in range(10):
+            self.make_business(f'B{i}')
+        response = self.client.post('/bn/business/', {
+            'business_name': 'Eleven', 'business_description': 'Hair', 'business_category': 'SC',
+            'whatsapp_number': '0712345678', 'business_email': 'a@example.com'}, format='json')
+        self.assertEqual(response.status_code, 403)
+        services.end_early_access(self.owner)
+        self.assertEqual(self.client.get('/bn/business/').status_code, 402)
+
+    def test_ends_on_its_date_and_falls_back_to_the_paid_plan(self):
+        self.subscribe(plan='basic', days=10)
+        services.grant_early_access(self.owner, until=timezone.now() - timedelta(minutes=1))
+        data = self.client.get('/billing/subscription/').data
+        self.assertEqual(data['state'], 'active')
+        self.assertFalse(data['early_access'])
+        self.assertEqual(data['plan']['code'], 'basic')
+
+    def test_link_info_is_public(self):
+        invite = self.invite(access_days=60)
+        data = APIClient().get(f'/billing/early-access/{invite.code}/').data
+        self.assertTrue(data['valid'])
+        self.assertEqual(data['access_days'], 60)
+        self.assertNotIn('label', data)
+        self.assertEqual(APIClient().get('/billing/early-access/nope/').data['code'], 'not_found')
+
+    def test_signing_up_with_a_link_gives_early_access(self):
+        invite = self.invite(access_days=30)
+        response = self.claim(invite.code)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['state'], 'early_access')
+        sub = Subscription.objects.get(owner=self.owner)
+        self.assertEqual(sub.early_access_invite, invite)
+        self.assertAlmostEqual((sub.early_access_until - timezone.now()).days, 29, delta=1)
+        invite.refresh_from_db()
+        self.assertEqual(invite.uses, 1)
+        # A retry counts once.
+        self.assertEqual(self.claim(invite.code).status_code, 200)
+        invite.refresh_from_db()
+        self.assertEqual(invite.uses, 1)
+
+    def test_expired_revoked_and_used_up_links_are_refused(self):
+        expired = self.invite(expires_at=timezone.now() - timedelta(hours=1))
+        revoked = self.invite(revoked=True)
+        full = self.invite(max_uses=1)
+        other = User.objects.create_user('other@example.com', 'pass-12345', full_name='Other')
+        other_client = APIClient()
+        other_client.force_authenticate(other)
+        self.assertEqual(self.claim(full.code, other_client).status_code, 200)
+        for invite, code in ((expired, 'expired'), (revoked, 'revoked'), (full, 'used_up')):
+            response = self.claim(invite.code)
+            self.assertEqual(response.status_code, 410)
+            self.assertEqual(response.data['code'], code)
+        self.assertEqual(self.claim('missing').status_code, 404)
+        self.assertFalse(Subscription.objects.filter(owner=self.owner).exists())
+
+    def test_a_second_link_never_shortens_it(self):
+        services.grant_early_access(self.owner)  # no end date
+        self.claim(self.invite(access_days=7).code)
+        self.assertIsNone(Subscription.objects.get(owner=self.owner).early_access_until)
+
+    def test_claim_needs_sign_in(self):
+        self.assertEqual(self.claim(self.invite().code, APIClient()).status_code, 403)

@@ -160,6 +160,8 @@ REST_FRAMEWORK = {
         'google_auth': '60/hour',
         # M-Pesa prompts an owner can ask for (per account). Each one rings their phone.
         'billing_checkout': '20/hour',
+        # Early access links: checking one on its page, and joining with it.
+        'early_access': '60/hour',
         # Signed links in release emails (turn update emails off or on).
         'release_email_prefs': '60/hour',
     },

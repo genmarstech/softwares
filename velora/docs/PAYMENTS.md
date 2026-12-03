@@ -52,6 +52,38 @@ real amount.
 Migration `billing/0002` gives every owner who already had a business 14 days on the cheapest
 plan that fits what they run. It is not a payment, so the first-month offer is still theirs.
 
+### Early access (friends, family, early testers)
+
+The Velora team can let an owner use every feature without paying. While it lasts the
+subscription's state is `early_access`, the workspace opens with no plan step, Premium's
+limits apply, and the dashboard shows an "Early access" label. It can have an end date or
+none. When it ends the owner is back on whatever they had paid for, or the plan page.
+
+Two ways to give it:
+
+- **To an existing owner:** admin, Billing > Subscriptions. Open the owner (or add a row for
+  them), tick *Early access*, and set *Early access until* if it should end. The list also has
+  actions "Give early access (no end date)", "for 90 days" and "Remove early access".
+- **A sign-up link:** admin, Billing > Early access links > Add. Set who it is for, when the
+  link stops working (*Expires at*), how many owners can use it (*Max uses*), and how long
+  each owner's early access lasts from the day they join (*Access days*; empty = no end).
+  Save, then copy the link (`https://getvelora.co.ke/early-access/<code>`). Tick *Revoked* (or
+  use the list action) to switch a link off at once; owners who already joined keep their
+  early access until its own end date.
+
+The link's page says signing up with it costs nothing. The code is kept in the browser
+through sign-up (email or Google, or logging in to an existing account) and redeemed with
+`POST billing/early-access/claim/ {code}` before the plan step. A link counts once per owner.
+
+From the command line (prod: `docker compose exec api python manage.py ...`):
+
+```
+python manage.py early_access link "Friends & family" --valid-days 14 --max-uses 20 --access-days 90
+python manage.py early_access grant someone@example.com [--days 90]
+python manage.py early_access remove someone@example.com
+python manage.py early_access list
+```
+
 ## How a payment works
 
 ```
