@@ -43,6 +43,9 @@ PLANS = {
     'premium': Plan('premium', 'Premium', 1000, max_businesses=10, max_staff_per_business=30, first_month_price=350),
 }
 
+# Owners on early access (given by the Velora team, nothing to pay) get this plan's limits.
+EARLY_ACCESS_PLAN = 'premium'
+
 PLAN_CHOICES = [(plan.code, plan.name) for plan in PLANS.values()]
 
 

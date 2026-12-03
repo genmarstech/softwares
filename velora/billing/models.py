@@ -1,10 +1,68 @@
+import secrets
 from datetime import timedelta
 
 from django.conf import settings
 from django.db import models
 from django.utils import timezone
 
-from .plans import GRACE_DAYS, PLAN_CHOICES, get_plan
+from .plans import EARLY_ACCESS_PLAN, GRACE_DAYS, PLAN_CHOICES, get_plan
+
+
+def new_invite_code():
+    # 10 url-safe characters: short enough to read out or type, too many to guess.
+    return secrets.token_urlsafe(8)[:10]
+
+
+class EarlyAccessInvite(models.Model):
+    """A sign-up link that gives early access: every feature, nothing to pay.
+
+    Made by the Velora team in the admin for friends, family and other early testers.
+    The link works until ``expires_at`` (or forever if empty), for at most
+    ``max_uses`` owners (or any number if empty), and stops at once when revoked.
+    ``access_days`` is how long the early access lasts for each owner who joins
+    with it, counted from the day they join; empty means it has no end date.
+    """
+
+    code = models.CharField(max_length=32, unique=True, default=new_invite_code)
+    label = models.CharField(max_length=120, help_text='Who the link is for, e.g. "Friends & family, December"')
+    expires_at = models.DateTimeField(
+        null=True, blank=True, help_text='The link stops working after this. Empty = never.')
+    max_uses = models.PositiveIntegerField(
+        null=True, blank=True, help_text='How many owners can join with it. Empty = no limit.')
+    uses = models.PositiveIntegerField(default=0, editable=False)
+    access_days = models.PositiveIntegerField(
+        null=True, blank=True,
+        help_text='How many days of early access each owner gets from the day they join. Empty = no end date.')
+    revoked = models.BooleanField(default=False, help_text='Tick to switch the link off now.')
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, editable=False,
+        related_name='+')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        verbose_name = 'early access link'
+
+    @property
+    def url(self):
+        return f'{settings.FRONTEND_URL}/early-access/{self.code}'
+
+    def problem(self, now=None):
+        """Why the link can't be used now ('revoked', 'expired', 'used_up'), or ''."""
+        now = now or timezone.now()
+        if self.revoked:
+            return 'revoked'
+        if self.expires_at and now >= self.expires_at:
+            return 'expired'
+        if self.max_uses is not None and self.uses >= self.max_uses:
+            return 'used_up'
+        return ''
+
+    def is_usable(self, now=None):
+        return not self.problem(now)
+
+    def __str__(self):
+        return f'{self.label} ({self.code})'
 
 
 class Subscription(models.Model):
@@ -21,6 +79,7 @@ class Subscription(models.Model):
         ACTIVE = 'active'
         GRACE = 'grace'
         EXPIRED = 'expired'
+        EARLY_ACCESS = 'early_access'
 
     owner = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='subscription')
     plan = models.CharField(max_length=20, choices=PLAN_CHOICES)
@@ -29,15 +88,37 @@ class Subscription(models.Model):
     # free days are had once.
     trial_until = models.DateTimeField(null=True, blank=True)
     first_month_offer_used = models.BooleanField(default=False)
+    # Early access: the Velora team lets this owner use every feature without paying
+    # (friends, family, early testers). Given in the admin or through an
+    # EarlyAccessInvite link. While it lasts it outranks the paid plan; when it ends
+    # the owner is back to whatever they had paid for, or the plan page.
+    early_access = models.BooleanField(
+        default=False, help_text='Every feature, nothing to pay, shown as "Early access" in the workspace.')
+    early_access_until = models.DateTimeField(
+        null=True, blank=True, help_text='When early access ends. Empty = no end date.')
+    early_access_invite = models.ForeignKey(
+        EarlyAccessInvite, on_delete=models.SET_NULL, null=True, blank=True, related_name='subscriptions',
+        help_text='The link they joined with, if any.')
+    early_access_since = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
+    def on_early_access(self, now=None):
+        if not self.early_access:
+            return False
+        return self.early_access_until is None or (now or timezone.now()) < self.early_access_until
+
     @property
     def plan_info(self):
+        # Early access unlocks everything, so its limits are the biggest plan's.
+        if self.on_early_access():
+            return get_plan(EARLY_ACCESS_PLAN)
         return get_plan(self.plan)
 
     def state(self, now=None):
         now = now or timezone.now()
+        if self.on_early_access(now):
+            return self.State.EARLY_ACCESS
         if self.paid_until and now < self.paid_until:
             return self.State.ACTIVE
         if self.trial_until and now < self.trial_until:
@@ -49,7 +130,7 @@ class Subscription(models.Model):
         return self.State.EXPIRED
 
     def has_access(self, now=None):
-        return self.state(now) in (self.State.ACTIVE, self.State.TRIAL, self.State.GRACE)
+        return self.state(now) in (self.State.EARLY_ACCESS, self.State.ACTIVE, self.State.TRIAL, self.State.GRACE)
 
     def __str__(self):
         return f'{self.owner} on {self.plan}'

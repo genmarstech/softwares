@@ -23,7 +23,7 @@ from hashlib import sha256
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
-from django.db.models import Q
+from django.db.models import F, Q
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework import status
@@ -32,8 +32,8 @@ from rest_framework.exceptions import APIException
 from customers.phones import normalize_phone
 
 from . import mpesa
-from .models import FirstMonthOffer, MpesaCallback, MpesaPayment, Subscription
-from .plans import PERIOD_DAYS, PLANS, TRIAL_DAYS, get_plan
+from .models import EarlyAccessInvite, FirstMonthOffer, MpesaCallback, MpesaPayment, Subscription
+from .plans import EARLY_ACCESS_PLAN, PERIOD_DAYS, PLANS, TRIAL_DAYS, get_plan
 
 logger = logging.getLogger('velora.billing')
 
@@ -231,7 +231,89 @@ def billing_summary(owner):
         'complimentary': bool(sub and sub.paid_until and not sub.trial_until and not has_paid_before(owner)),
         'businesses': Business.objects.filter(business_owner=owner).count(),
         'phone': mpesa_phone(owner.phone_number),
+        # Given by the Velora team: every feature, nothing to pay. ``state`` is then
+        # 'early_access'; the end date is empty when it has none.
+        'early_access': bool(sub and sub.on_early_access()),
+        'early_access_until': sub.early_access_until if sub and sub.on_early_access() else None,
     }
+
+
+# ---------------------------------------------------------------------------
+# Early access (friends, family, early testers: every feature, nothing to pay)
+# ---------------------------------------------------------------------------
+
+INVITE_PROBLEMS = {
+    'not_found': "This early access link doesn't exist. Check you copied all of it.",
+    'revoked': 'This early access link has been switched off.',
+    'expired': 'This early access link has expired.',
+    'used_up': 'This early access link has already been used by as many people as it allows.',
+}
+
+
+class InviteError(BillingError):
+    pass
+
+
+def grant_early_access(owner, *, until=None, invite=None, now=None):
+    """Give ``owner`` early access until ``until`` (None = no end date).
+
+    If they already have early access, the later end wins, so a second link or a
+    grant from the admin never shortens it.
+    """
+    now = now or timezone.now()
+    with transaction.atomic():
+        sub, _ = Subscription.objects.select_for_update().get_or_create(
+            owner=owner, defaults={'plan': EARLY_ACCESS_PLAN})
+        if sub.on_early_access(now):
+            if sub.early_access_until is None or until is None:
+                until = None
+            else:
+                until = max(until, sub.early_access_until)
+        else:
+            sub.early_access_since = now
+        sub.early_access = True
+        sub.early_access_until = until
+        if invite is not None:
+            sub.early_access_invite = invite
+        sub.save()
+    return sub
+
+
+def end_early_access(owner):
+    Subscription.objects.filter(owner=owner).update(early_access=False, updated_at=timezone.now())
+
+
+def invite_info(code):
+    """What the public early access page shows about a link (never who it is for)."""
+    invite = EarlyAccessInvite.objects.filter(code=str(code or '').strip()).first()
+    problem = invite.problem() if invite else 'not_found'
+    return {
+        'valid': not problem,
+        'code': problem or 'ok',
+        'detail': INVITE_PROBLEMS.get(problem, ''),
+        'expires_at': invite.expires_at if invite and not problem else None,
+        'access_days': invite.access_days if invite and not problem else None,
+    }
+
+
+def claim_invite(owner, code, now=None):
+    """Use an early access link for ``owner``. Counts once per owner per link."""
+    now = now or timezone.now()
+    code = str(code or '').strip()
+    with transaction.atomic():
+        invite = EarlyAccessInvite.objects.select_for_update().filter(code=code).first() if code else None
+        sub = subscription_for(owner)
+        if invite and sub and sub.early_access_invite_id == invite.pk and sub.on_early_access(now):
+            return sub  # Already joined with this link (a retry or a second tab).
+        problem = invite.problem(now) if invite else 'not_found'
+        if problem:
+            raise InviteError(INVITE_PROBLEMS[problem], problem,
+                              status_code=404 if problem == 'not_found' else 410)
+        until = now + timedelta(days=invite.access_days) if invite.access_days else None
+        sub = grant_early_access(owner, until=until, invite=invite, now=now)
+        EarlyAccessInvite.objects.filter(pk=invite.pk).update(uses=F('uses') + 1)
+    logger.info('Owner %s joined early access with link %s', owner.pk, invite.pk)
+    return sub
 
 
 # ---------------------------------------------------------------------------
@@ -380,7 +462,11 @@ def _apply(payment):
     sub, _ = Subscription.objects.select_for_update().get_or_create(
         owner_id=payment.owner_id, defaults={'plan': plan.code})
     period = timedelta(days=PERIOD_DAYS)
-    if not sub.paid_until and sub.trial_until and sub.trial_until > now:
+    if sub.on_early_access(now) and sub.early_access_until and (
+            not sub.paid_until or sub.paid_until < sub.early_access_until):
+        # Paying during early access: the paid month starts when it ends.
+        sub.paid_until = sub.early_access_until + period
+    elif not sub.paid_until and sub.trial_until and sub.trial_until > now:
         # Paying during the free days: the paid month starts when they end, so
         # paying early never costs the owner their trial.
         sub.paid_until = sub.trial_until + period
@@ -388,7 +474,7 @@ def _apply(payment):
         if sub.plan == plan.code:
             sub.paid_until = sub.paid_until + period
         else:
-            old = sub.plan_info
+            old = get_plan(sub.plan)
             left = sub.paid_until - now
             carried = left * (old.price / plan.price) if old else timedelta(0)
             sub.paid_until = now + period + carried
