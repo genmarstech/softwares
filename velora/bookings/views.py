@@ -12,6 +12,7 @@ from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
+from business.media import absolute_media_url
 from business.mixins import BusinessScopedMixin, owned_businesses
 from business.models import Business, BusinessStaff, Service
 from customers import services as customer_accounts
@@ -394,7 +395,7 @@ class PublicBusinessView(PublicAPIView):
         policy = services.get_policy(business)
         services_qs = business.services.filter(is_available=True).order_by('service_name')
         staff_qs = BusinessStaff.objects.filter(business=business, is_available=True).prefetch_related('skills')
-        logo = request.build_absolute_uri(business.business_logo.url) if business.business_logo else None
+        logo = absolute_media_url(request, business.business_logo)
         readiness = services.booking_readiness(business)
         unbookable = set(readiness['unbookable_service_ids'])
         return Response({
@@ -759,7 +760,7 @@ class StaffScheduleView(PublicAPIView):
             .select_related('service', 'customer', 'location')
             .order_by('start', 'id')
         )
-        logo = request.build_absolute_uri(business.business_logo.url) if business.business_logo else None
+        logo = absolute_media_url(request, business.business_logo)
         return Response({
             'staff_name': member.staff_name,
             'business_name': business.business_name,

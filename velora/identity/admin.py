@@ -1,6 +1,6 @@
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin
-from .models import FirstUser
+from .models import FirstUser, OnboardingProgress
 
 
 @admin.register(FirstUser)
@@ -64,3 +64,8 @@ class FirstUserAdmin(UserAdmin):
     )
 
     readonly_fields = ('created_at', 'updated_at')
+
+@admin.register(OnboardingProgress)
+class OnboardingProgressAdmin(admin.ModelAdmin):
+    list_display = ('user', 'business', 'step', 'completed_at', 'updated_at')
+    readonly_fields = ('updated_at',)

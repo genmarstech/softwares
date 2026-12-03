@@ -1,6 +1,7 @@
 from rest_framework import serializers
 from rest_framework.validators import UniqueTogetherValidator
 
+from .media import MediaImageField
 from .mixins import owned_businesses
 from .models import Business, Service, BusinessStaff
 
@@ -18,6 +19,8 @@ class BusinessSerializers(serializers.ModelSerializer):
     business_category_label = serializers.CharField(
         source="get_business_category_display", read_only=True
     )
+    # Always a full https address, so the logo shows on every page of the Vercel site.
+    business_logo = MediaImageField(required=False, allow_null=True)
     # Shown on the owner's "Select a business" cards.
     service_count = serializers.SerializerMethodField()
 
