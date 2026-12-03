@@ -108,8 +108,10 @@ RELEASES = (
             ),
             Highlight(
                 'Times that match your business',
-                'Booking links and confirmations always show times in your business’s time zone, '
-                'in 12-hour or 24-hour format, with a clear morning, afternoon or night hint.',
+                'Booking links, confirmations and reminders use your business’s time zone, in 12-hour '
+                'or 24-hour time (your choice in Settings), with open times grouped into morning, '
+                'afternoon, evening and night.',
+                page='settings', action='Choose your clock',
             ),
         ),
     ),
