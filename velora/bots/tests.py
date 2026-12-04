@@ -18,7 +18,7 @@ from business.models import Business, BusinessStaff, Service
 from customers.models import CustomerAccount
 from notifications.models import Notification
 
-from . import engine, providers, telegram, whatsapp
+from . import engine, http, providers, telegram, whatsapp
 from .models import BotSettings, ChatIdentity
 
 User = get_user_model()
@@ -571,3 +571,62 @@ class MinimalMessagesTests(BotTestCase):
             sent = len(self.api.whatsapp())
             self.wa_post([message])
             self.assertEqual(len(self.api.whatsapp()), sent + 1)
+
+
+class MissingTranslationAPI(FakeAPI):
+    """Meta with templates approved only in the given language codes."""
+
+    def __init__(self, approved):
+        super().__init__()
+        self.approved = approved
+
+    def __call__(self, url, payload, headers=None, timeout=15):
+        template = payload.get('template')
+        if template and template['language']['code'] not in self.approved.get(template['name'], ()):
+            self.calls.append((url, payload))
+            raise http.ChatAPIError(
+                '404: {"error":{"message":"(#132001) Template name does not exist in the translation",'
+                f'"code":132001,"error_data":{{"details":"template name ({template["name"]}) does not exist in '
+                f'{template["language"]["code"]}"}}}}}}')
+        return super().__call__(url, payload, headers, timeout)
+
+
+@override_settings(**BOT_SETTINGS)
+class TemplateLanguageTests(TransactionTestCase):
+    def setUp(self):
+        providers._learned_languages.clear()
+        self.addCleanup(providers._learned_languages.clear)
+
+    def payload(self, name='velora_booking_update'):
+        return {'to': '254711111111', 'type': 'template',
+                'template': {'name': name, 'language': {'code': 'en'}, 'components': []}}
+
+    def sent_codes(self, api):
+        return [p['template']['language']['code'] for _, p in api.calls]
+
+    def test_falls_back_to_the_approved_language_and_remembers_it(self):
+        api = MissingTranslationAPI({'velora_booking_update': {'en_US'}})
+        with mock.patch('bots.http.post_json', api):
+            providers.send_template(self.payload())
+            self.assertEqual(self.sent_codes(api), ['en', 'en_US'])
+            providers.send_template(self.payload())
+            self.assertEqual(self.sent_codes(api), ['en', 'en_US', 'en_US'])
+
+    @override_settings(WHATSAPP_TEMPLATE_LANGUAGES={'velora_booking_update': 'en_GB'})
+    def test_per_template_language_setting(self):
+        self.assertEqual(providers.template_languages('velora_booking_update')[0], 'en_GB')
+        self.assertEqual(providers.template_languages('velora_book_again')[0], 'en')
+
+    def test_missing_everywhere_explains_what_to_check(self):
+        api = MissingTranslationAPI({})
+        with mock.patch('bots.http.post_json', api), self.assertRaises(http.ChatAPIError) as caught:
+            providers.send_template(self.payload())
+        self.assertEqual(self.sent_codes(api), ['en', 'en_US', 'en_GB'])
+        self.assertIn('not approved in any of these languages', str(caught.exception))
+
+    def test_other_errors_are_not_retried(self):
+        api = FakeAPI()
+        api_error = mock.Mock(side_effect=http.ChatAPIError('400: (#131047) Re-engagement message'))
+        with mock.patch('bots.http.post_json', api_error), self.assertRaises(http.ChatAPIError):
+            providers.send_template(self.payload())
+        self.assertEqual(api_error.call_count, 1)

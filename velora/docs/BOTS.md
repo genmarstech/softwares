@@ -118,6 +118,13 @@ use `velora_booking_update`, so no extra template needs approval (override with
 `WHATSAPP_TEMPLATES['staff_update']` if you add a dedicated one). The owner can reset a person's link
 from the Team page.
 
+**Language.** Templates are sent in `WHATSAPP_TEMPLATE_LANGUAGE` (default `en`). If one template was
+approved in another language (Meta lists "English (US)" as `en_US`, "English (UK)" as `en_GB`), set
+it with `WHATSAPP_TEMPLATE_LANGUAGES=velora_booking_update=en_US`. When Meta answers error 132001
+("template name does not exist in the translation") the sender also tries `en`, `en_US` and `en_GB`
+in turn (`WHATSAPP_TEMPLATE_FALLBACK_LANGUAGES`) and remembers the one that works. If none works the
+template is missing or not yet approved: create it in WhatsApp Manager with the name and body above.
+
 Sample values for Meta's review: `Jane`, `Glow Salon`, `Haircut with Amina`, `Mon 01 Dec 2026 at 10:00`.
 Until they are approved, messages outside the 24-hour window fail and show as failed in the
 dashboard's notification log; everything inside the window works without them.

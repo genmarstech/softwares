@@ -104,9 +104,53 @@ def _staff_message(notification):
     return ' '.join(lines)
 
 
+# Meta error 132001: "Template name does not exist in the translation", i.e. the template was
+# approved under another language code (en_US, en_GB ...) than the one we sent.
+MISSING_TRANSLATION = '132001'
+
+# Language codes that worked for a template after a 132001, so later sends start with them.
+_learned_languages = {}
+
+
+def template_languages(name):
+    """Language codes to try for a template, best first.
+
+    ``WHATSAPP_TEMPLATE_LANGUAGES`` sets one template's code (e.g. velora_booking_update=en_US),
+    ``WHATSAPP_TEMPLATE_LANGUAGE`` the code for the rest, and
+    ``WHATSAPP_TEMPLATE_FALLBACK_LANGUAGES`` the codes tried when Meta says a translation is missing.
+    """
+    codes = [
+        _learned_languages.get(name),
+        (getattr(settings, 'WHATSAPP_TEMPLATE_LANGUAGES', None) or {}).get(name),
+        getattr(settings, 'WHATSAPP_TEMPLATE_LANGUAGE', 'en'),
+        *(getattr(settings, 'WHATSAPP_TEMPLATE_FALLBACK_LANGUAGES', None) or ['en', 'en_US', 'en_GB']),
+    ]
+    return list(dict.fromkeys(code for code in codes if code))
+
+
+def send_template(payload):
+    """Send a template message, trying the next language code while Meta says it is missing."""
+    name = payload['template']['name']
+    last = None
+    for code in template_languages(name):
+        attempt = {**payload, 'template': {**payload['template'], 'language': {'code': code}}}
+        try:
+            message_id = whatsapp.send(attempt)
+        except http.ChatAPIError as exc:
+            if MISSING_TRANSLATION in str(exc):
+                last = exc
+                continue
+            raise
+        _learned_languages[name] = code
+        return message_id
+    raise http.ChatAPIError(
+        f'{last} Template "{name}" is not approved in any of these languages: '
+        f'{", ".join(template_languages(name))}. Check WhatsApp Manager > Message templates.'
+    ) from last
+
+
 def template_payload(notification):
     templates = {**DEFAULT_TEMPLATES, **getattr(settings, 'WHATSAPP_TEMPLATES', {})}
-    language = getattr(settings, 'WHATSAPP_TEMPLATE_LANGUAGE', 'en')
     booking, business = notification.booking, notification.business
     first = (notification.recipient_name or 'there').split(' ')[0]
     event = notification.event
@@ -141,7 +185,8 @@ def template_payload(notification):
         components.append({'type': 'button', 'sub_type': 'quick_reply', 'index': str(index),
                            'parameters': [{'type': 'payload', 'payload': payload}]})
     return {'to': whatsapp.wa_id(notification.to_address), 'type': 'template',
-            'template': {'name': name, 'language': {'code': language}, 'components': components}}
+            'template': {'name': name, 'language': {'code': template_languages(name)[0]},
+                         'components': components}}
 
 
 class WhatsAppCloudProvider:
@@ -153,12 +198,10 @@ class WhatsAppCloudProvider:
 
     def send(self, notification):
         to = whatsapp.wa_id(notification.to_address)
-        if whatsapp.in_session(to):
-            payload = whatsapp.message_payload(to, as_reply(notification))
-        else:
-            payload = template_payload(notification)
         try:
-            return whatsapp.send(payload)
+            if whatsapp.in_session(to):
+                return whatsapp.send(whatsapp.message_payload(to, as_reply(notification)))
+            return send_template(template_payload(notification))
         except http.ChatAPIError as exc:
             raise ProviderError(f'WhatsApp: {exc}') from exc
 
