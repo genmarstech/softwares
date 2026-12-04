@@ -361,6 +361,14 @@ WHATSAPP_APP_SECRET = os.getenv('WHATSAPP_APP_SECRET', '')
 WHATSAPP_DISPLAY_NUMBER = os.getenv('WHATSAPP_DISPLAY_NUMBER', '')
 WHATSAPP_API_VERSION = os.getenv('WHATSAPP_API_VERSION', 'v23.0')
 WHATSAPP_TEMPLATE_LANGUAGE = os.getenv('WHATSAPP_TEMPLATE_LANGUAGE', 'en')
+# One template's language code where it differs, e.g. "velora_booking_update=en_US,velora_book_again=en_GB".
+WHATSAPP_TEMPLATE_LANGUAGES = {
+    name.strip(): code.strip()
+    for name, _, code in (item.partition('=') for item in env_list('WHATSAPP_TEMPLATE_LANGUAGES'))
+    if name.strip() and code.strip()
+}
+# Tried in turn when Meta answers 132001 ("template name does not exist in the translation").
+WHATSAPP_TEMPLATE_FALLBACK_LANGUAGES = env_list('WHATSAPP_TEMPLATE_FALLBACK_LANGUAGES', 'en,en_US,en_GB')
 
 VELORA_NOTIFICATION_PROVIDERS = {
     'email': os.getenv('NOTIFY_EMAIL_PROVIDER', 'resend' if RESEND_API_KEY else 'console'),
