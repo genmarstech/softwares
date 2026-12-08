@@ -33,6 +33,8 @@ urlpatterns = [
     path('bots/', include('bots.urls')),
     path('billing/', include('billing.urls')),
     path('releases/', include('releases.urls')),
+    # Admin console (Velora team), support tickets, browser error reports
+    path('ops/', include('ops.urls')),
 ]
 
 

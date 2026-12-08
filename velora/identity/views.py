@@ -30,6 +30,8 @@ def user_payload(user):
         "email": user.email,
         "name": getattr(user, "full_name", ""),
         "phone_number": getattr(user, "phone_number", ""),
+        # Velora team members also get the admin console (/admin).
+        "is_staff": bool(getattr(user, "is_staff", False)),
     }
 
 
