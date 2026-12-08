@@ -6,7 +6,7 @@ from django.utils import timezone
 from django.utils.dateparse import parse_date, parse_datetime
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
@@ -376,8 +376,14 @@ def public_business(business_ref):
     """Find a business by its booking-link slug, or by id for older links."""
     ref = str(business_ref).strip().lower()
     if ref.isdigit():
-        return get_object_or_404(Business, pk=int(ref))
-    return get_object_or_404(Business, slug=ref)
+        business = get_object_or_404(Business, pk=int(ref))
+    else:
+        business = get_object_or_404(Business, slug=ref)
+    if business.suspended_at:
+        # Paused by the Velora team from the admin console.
+        raise NotFound({'detail': 'This booking page is paused. Please contact the business directly.',
+                        'code': 'paused'})
+    return business
 
 
 def _chat_links(business):

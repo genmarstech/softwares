@@ -79,6 +79,7 @@ INSTALLED_APPS = [
     'bots',
     'billing',
     'releases',
+    'ops',
 ]
 
 MIDDLEWARE = [
@@ -90,6 +91,8 @@ MIDDLEWARE = [
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
+    # Activity log + errors: knows the current request, records requests Velora turned down.
+    'ops.middleware.TraceMiddleware',
 ]
 
 ROOT_URLCONF = 'velora_main.urls'
@@ -164,6 +167,8 @@ REST_FRAMEWORK = {
         'early_access': '60/hour',
         # Signed links in release emails (turn update emails off or on).
         'release_email_prefs': '60/hour',
+        # Error reports from browsers (admin console > Errors).
+        'error_report': '120/hour',
     },
 }
 
@@ -382,11 +387,22 @@ VELORA_NOTIFICATION_MAX_ATTEMPTS = 3
 LOGGING = {
     'version': 1,
     'disable_existing_loggers': False,
-    'handlers': {'console': {'class': 'logging.StreamHandler'}},
+    'handlers': {
+        'console': {'class': 'logging.StreamHandler'},
+        # Every ERROR logged anywhere is saved for the admin console (Errors page).
+        'velora_errors': {'class': 'ops.errors.DatabaseErrorHandler', 'level': 'ERROR'},
+    },
+    'root': {'handlers': ['velora_errors'], 'level': 'WARNING'},
     'loggers': {
+        'velora.ops': {'handlers': ['console'], 'level': 'INFO'},
         'velora.notifications': {'handlers': ['console'], 'level': 'INFO'},
         'velora.bots': {'handlers': ['console'], 'level': 'INFO'},
         'velora.billing': {'handlers': ['console'], 'level': 'INFO'},
         'velora.releases': {'handlers': ['console'], 'level': 'INFO'},
     },
 }
+
+
+# Support tickets: who gets an email when an owner opens or answers a ticket (comma-separated).
+# Empty = every active Velora staff account.
+VELORA_SUPPORT_EMAILS = os.getenv('VELORA_SUPPORT_EMAILS', '')

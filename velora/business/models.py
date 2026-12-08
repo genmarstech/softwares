@@ -34,6 +34,9 @@ class Business(models.Model):
     # a timeout carries the same id, so it returns the business the first attempt
     # made instead of creating a second one.
     creation_request_id = models.UUIDField(null=True, blank=True, editable=False)
+    # Set by the Velora team from the admin console: the booking page stops taking bookings.
+    suspended_at = models.DateTimeField(null=True, blank=True)
+    suspended_reason = models.CharField(max_length=255, blank=True, default='')
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
