@@ -18,6 +18,8 @@ from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from . import audit, errors, support
+from business.types import type_label
+
 from .flags import red_flags
 from .models import ActivityLog, ErrorEvent, ErrorOccurrence, SupportTicket, TicketMessage
 from .permissions import IsVeloraStaff
@@ -271,7 +273,8 @@ class ActivityView(StaffView):
 def _business_row(b, now):
     return {
         'id': b.pk, 'name': b.business_name, 'slug': b.slug, 'category': b.business_category,
-        'category_label': b.get_business_category_display(), 'owner': _who(b.business_owner),
+        'category_label': b.get_business_category_display(),
+        'business_type': b.business_type, 'type_label': type_label(b), 'owner': _who(b.business_owner),
         'email': b.business_email, 'whatsapp': b.whatsapp_number, 'created_at': b.created_at,
         'suspended_at': b.suspended_at, 'suspended_reason': b.suspended_reason,
         'bookings': getattr(b, 'n_bookings', None), 'bookings_30d': getattr(b, 'n_recent', None),

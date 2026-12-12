@@ -6,6 +6,8 @@ from django.db.models import UniqueConstraint
 from django.db.models.signals import post_delete
 from django.dispatch import receiver
 
+from .types import TYPE_CHOICES
+
 # Create your models here.
 
 class Business(models.Model):
@@ -16,6 +18,8 @@ class Business(models.Model):
         SPA_CATEGORY = 'SP', 'Spa Category'
         BEAUTY_CLINIC_CATEGORY = 'BCC', 'Beauty Clinic Category'
         SALON_PROFESSIONAL_CATEGORY = 'SPC', 'Beauty Professionals Category'
+        # Trades beyond beauty (fitness, photography, tutoring, car wash, clinics, "Other").
+        OTHER_SERVICES_CATEGORY = 'OTH', 'Other Services Category'
 
     business_owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
     business_name = models.CharField(max_length=255)
@@ -23,6 +27,11 @@ class Business(models.Model):
     slug = models.SlugField(max_length=80, unique=True)
     business_description = models.TextField()
     business_category = models.CharField(max_length=3, choices=BusinessChoices.choices, default=BusinessChoices.SALON_CATEGORY)
+    # The specific trade picked at sign-up (business/types.py). Blank for businesses
+    # made before types existed: they only have a category.
+    business_type = models.CharField(max_length=20, blank=True, default='', choices=TYPE_CHOICES)
+    # What they do, in their own words, when the type is "other".
+    business_type_other = models.CharField(max_length=60, blank=True, default='')
     whatsapp_number = models.CharField(max_length=20)
     business_email = models.EmailField()
     business_logo = models.ImageField(upload_to='business_logos/%y/%m/%d/', blank=True, null=True)

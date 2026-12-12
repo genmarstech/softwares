@@ -17,6 +17,8 @@ from django.utils import timezone
 from bookings import services as booking_services
 from bookings.models import Booking
 
+from business.types import type_label
+
 from . import booking as svc
 from .models import ChatIdentity
 
@@ -584,7 +586,7 @@ class Conversation:
 
 def _place(business):
     """Short description for a business in a list: its type and first address."""
-    kind = svc.CATEGORY_LABELS.get(business.business_category, '').rstrip('s')
+    kind = type_label(business) if business.business_type else svc.CATEGORY_LABELS.get(business.business_category, '').rstrip('s')
     location = business.locations.filter(is_active=True).exclude(address='').first()
     parts = [kind, location.address if location else '']
     return ' · '.join(p for p in parts if p)
