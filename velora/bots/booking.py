@@ -122,6 +122,7 @@ SEARCH_IGNORE = {'the', 'and', 'in', 'at', 'of', 'a', 'an', 'na', 'ya', 'wa', 'b
                  'would', 'to', 'please', 'hi', 'hello', 'hey', 'i', 'my', 'for', 'with', 'find', 'search'}
 CATEGORY_LABELS = {
     'SC': 'Salons', 'BSC': 'Barbershops', 'SP': 'Spas', 'BCC': 'Beauty clinics', 'SPC': 'Beauty professionals',
+    'OTH': 'Other services',
 }
 
 

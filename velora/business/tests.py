@@ -316,3 +316,69 @@ class LogoStaysTests(TestCase):
         out = io.StringIO()
         call_command('check_media', stdout=out)
         self.assertIn('1 file(s) missing', out.getvalue())
+
+
+@override_settings(MEDIA_ROOT=MEDIA)
+class BusinessTypeTests(TestCase):
+    """"What do you do?": the specific trade, which sets the broader category."""
+
+    def setUp(self):
+        User = get_user_model()
+        self.owner = User.objects.create_user('types@example.com', 'pass-12345', full_name='Owner Types')
+        self.client = APIClient()
+        self.client.force_authenticate(self.owner)
+
+    def create(self, **extra):
+        data = {
+            'business_name': 'Ink House', 'business_description': 'Fine line work', 'whatsapp_number': '+254700000000',
+            'business_email': 'ink@example.com', **extra,
+        }
+        return self.client.post('/bn/business/', data, format='multipart')
+
+    def test_type_sets_the_category(self):
+        response = self.create(business_type='tattoo')
+        self.assertEqual(response.status_code, 201, response.content)
+        body = response.json()
+        self.assertEqual(body['business_category'], 'SPC')
+        self.assertEqual(body['business_type_label'], 'Tattoo & piercing')
+
+    def test_trades_beyond_beauty_get_other_services(self):
+        response = self.create(business_type='carwash', business_category='SC')
+        self.assertEqual(response.status_code, 201, response.content)
+        self.assertEqual(response.json()['business_category'], 'OTH')
+
+    def test_other_needs_their_own_words(self):
+        response = self.create(business_type='other')
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('business_type_other', response.json())
+        response = self.create(business_type='other', business_type_other='  Dog   grooming ')
+        self.assertEqual(response.status_code, 201, response.content)
+        self.assertEqual(response.json()['business_type_label'], 'Dog grooming')
+
+    def test_unknown_type_is_refused(self):
+        self.assertEqual(self.create(business_type='rocket-science').status_code, 400)
+
+    def test_blank_type_and_no_category_asks_to_pick(self):
+        response = self.create(business_type='')
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('business_type', response.json())
+
+    def test_category_only_still_works_for_older_clients(self):
+        response = self.create(business_category='BSC')
+        self.assertEqual(response.status_code, 201, response.content)
+        self.assertEqual(response.json()['business_type'], '')
+        self.assertEqual(response.json()['business_type_label'], 'Barbershop')
+
+    def test_changing_type_in_settings_moves_category_and_clears_other_text(self):
+        business_id = self.create(business_type='other', business_type_other='Dog grooming').json()['id']
+        response = self.client.patch(f'/bn/business/{business_id}/', {'business_type': 'nails'}, format='multipart')
+        self.assertEqual(response.status_code, 200, response.content)
+        business = Business.objects.get(pk=business_id)
+        self.assertEqual((business.business_type, business.business_category, business.business_type_other),
+                         ('nails', 'SPC', ''))
+
+    def test_public_booking_page_shows_the_type(self):
+        slug = self.create(business_type='photography').json()['slug']
+        body = APIClient().get(f'/bk/public/{slug}/').json()
+        self.assertEqual(body.get('business_type'), 'photography')
+        self.assertEqual(body.get('business_type_label'), 'Photography')

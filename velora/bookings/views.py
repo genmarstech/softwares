@@ -15,6 +15,7 @@ from rest_framework.views import APIView
 from business.media import absolute_media_url
 from business.mixins import BusinessScopedMixin, owned_businesses
 from business.models import Business, BusinessStaff, Service
+from business.types import type_label
 from customers import services as customer_accounts
 from notifications import services as notify
 from notifications.models import Notification
@@ -437,6 +438,8 @@ class PublicBusinessView(PublicAPIView):
             'business_description': business.business_description,
             'business_category': business.business_category,
             'business_category_label': business.get_business_category_display(),
+            'business_type': business.business_type,
+            'business_type_label': type_label(business),
             'business_logo': logo,
             'whatsapp_number': business.whatsapp_number,
             'business_email': business.business_email,
@@ -801,6 +804,7 @@ class StaffScheduleView(PublicAPIView):
             'business_slug': business.slug,
             'business_logo': logo,
             'business_category': business.business_category,
+            'business_type': business.business_type,
             'timezone': policy.timezone,
             'time_format': policy.time_format,
             'today': today.isoformat(),

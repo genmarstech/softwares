@@ -8,6 +8,8 @@ from django.db.models import Count, Q, Sum
 from django.db.models.functions import TruncDate
 from django.utils import timezone
 
+from business.types import BUSINESS_TYPES, OTHER
+
 
 def _daily(qs, field, days, now):
     start = (now - timedelta(days=days - 1)).date()
@@ -73,6 +75,17 @@ def platform_stats(days=30, now=None):
         'businesses_by_category': [
             {'category': r['business_category'], 'n': r['n']}
             for r in Business.objects.values('business_category').annotate(n=Count('id')).order_by('-n')
+        ],
+        # What owners picked at "What do you do?", and what they typed under "Other",
+        # so the team can see which trades to add next.
+        'businesses_by_type': [
+            {'type': r['business_type'] or '', 'label': BUSINESS_TYPES.get(r['business_type'], ('Not picked',))[0], 'n': r['n']}
+            for r in Business.objects.values('business_type').annotate(n=Count('id')).order_by('-n')
+        ],
+        'other_types': [
+            {'text': r['business_type_other'], 'n': r['n']}
+            for r in Business.objects.filter(business_type=OTHER).exclude(business_type_other='')
+            .values('business_type_other').annotate(n=Count('id')).order_by('-n')[:30]
         ],
         'messages_by_channel': sorted(by_channel.values(), key=lambda r: -(r['sent'] + r['failed'] + r['other'])),
         'series': {

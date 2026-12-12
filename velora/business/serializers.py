@@ -4,6 +4,7 @@ from rest_framework.validators import UniqueTogetherValidator
 from .media import MediaImageField
 from .mixins import owned_businesses
 from .models import WorkPhoto, Business, Service, BusinessStaff
+from . import types as business_types
 
 
 class OwnedBusinessField(serializers.PrimaryKeyRelatedField):
@@ -21,6 +22,8 @@ class BusinessSerializers(serializers.ModelSerializer):
     )
     # Always a full https address, so the logo shows on every page of the Vercel site.
     business_logo = MediaImageField(required=False, allow_null=True)
+    # What the business does, in words ("Tattoo & piercing", or the owner's own for "Other").
+    business_type_label = serializers.SerializerMethodField()
     # Shown on the owner's "Select a business" cards.
     service_count = serializers.SerializerMethodField()
 
@@ -33,6 +36,9 @@ class BusinessSerializers(serializers.ModelSerializer):
             "business_description",
             "business_category",
             "business_category_label",
+            "business_type",
+            "business_type_other",
+            "business_type_label",
             "whatsapp_number",
             "business_email",
             "business_logo",
@@ -42,7 +48,17 @@ class BusinessSerializers(serializers.ModelSerializer):
             "updated_at",
         ]
         read_only_fields = ["id", "created_at", "updated_at"]
-        extra_kwargs = {"slug": {"required": False, "validators": []}}
+        extra_kwargs = {
+            "slug": {"required": False, "validators": []},
+            # Picking a type sets the category, so newer sign-ups send only the type.
+            "business_category": {"required": False},
+        }
+
+    def get_business_type_label(self, obj) -> str:
+        return business_types.type_label(obj)
+
+    def validate_business_type_other(self, value):
+        return " ".join((value or "").split())[:60]
 
     def get_service_count(self, obj) -> int:
         # The owner's list view annotates this; other callers fall back to a count.
@@ -70,6 +86,24 @@ class BusinessSerializers(serializers.ModelSerializer):
         return value
 
     def validate(self, attrs):
+        # Picking a type sets the category. A category changed on its own (older
+        # clients) clears a type that no longer belongs to it.
+        if "business_category" in attrs and "business_type" not in attrs and self.instance:
+            if business_types.category_for(self.instance.business_type) not in (None, attrs["business_category"]):
+                attrs["business_type"] = ""
+                attrs["business_type_other"] = ""
+        business_type = attrs.get("business_type", getattr(self.instance, "business_type", ""))
+        if "business_type" in attrs:
+            if business_type:
+                attrs["business_category"] = business_types.category_for(business_type)
+            elif not self.instance and "business_category" not in attrs:
+                raise serializers.ValidationError({"business_type": ["Pick what your business does."]})
+        other = attrs.get("business_type_other", getattr(self.instance, "business_type_other", ""))
+        if business_type == business_types.OTHER and not other:
+            raise serializers.ValidationError({"business_type_other": ["Tell us what you do, e.g. \"Dog grooming\"."]})
+        if business_type != business_types.OTHER and "business_type" in attrs:
+            attrs["business_type_other"] = ""
+
         # The model has a unique constraint on (owner, name, category); the owner is
         # set by the view, so DRF cannot check it for us. Check it here so users get
         # a friendly 400 instead of a database error.
